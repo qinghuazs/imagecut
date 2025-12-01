@@ -143,12 +143,12 @@ function detectContentBounds(
     }
   }
 
-  // Add small padding
+  // Return exact content bounds (no padding, tight fit)
   return {
-    left: Math.max(0, left - 1),
-    top: Math.max(0, top - 1),
-    right: Math.min(width - 1, right + 1),
-    bottom: Math.min(height - 1, bottom + 1),
+    left,
+    top,
+    right,
+    bottom,
   };
 }
 
