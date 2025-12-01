@@ -1,0 +1,563 @@
+import { useState, useRef, useEffect, useCallback } from 'react';
+import {
+  Card,
+  Button,
+  Space,
+  message,
+  Slider,
+  Tag,
+  Statistic,
+  Row,
+  Col,
+  Divider,
+  Switch,
+  InputNumber,
+} from 'antd';
+import {
+  ScanOutlined,
+  DownloadOutlined,
+  ReloadOutlined,
+  EyeOutlined,
+  EyeInvisibleOutlined,
+} from '@ant-design/icons';
+import ImageUploader from '../../components/ImageUploader';
+import { smartDetect } from '../../utils/smartDetector';
+import type { DetectionResult, DetectedCell } from '../../utils/smartDetector';
+import { downloadAllAsZip } from '../../utils/downloadHelper';
+import type { SliceResult } from '../../types';
+
+export default function SmartModePage() {
+  const [imageUrl, setImageUrl] = useState<string>('');
+  const [isDetecting, setIsDetecting] = useState(false);
+  const [isProcessing, setIsProcessing] = useState(false);
+  const [detection, setDetection] = useState<DetectionResult | null>(null);
+  const [slices, setSlices] = useState<SliceResult[]>([]);
+  const [showEmpty, setShowEmpty] = useState(true);
+  const [sensitivity, setSensitivity] = useState(0.1);
+
+  // Manual adjustments
+  const [manualAdjust, setManualAdjust] = useState({
+    offsetX: 0,
+    offsetY: 0,
+    cellWidth: 0,
+    cellHeight: 0,
+    rows: 0,
+    cols: 0,
+    gapX: 0,
+    gapY: 0,
+  });
+
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  const handleImageLoad = (_file: File, url: string, _width: number, _height: number) => {
+    setImageUrl(url);
+    setDetection(null);
+    setSlices([]);
+  };
+
+  const handleDetect = async () => {
+    if (!imageUrl) return;
+
+    setIsDetecting(true);
+    try {
+      const result = await smartDetect(imageUrl);
+      setDetection(result);
+      setManualAdjust({
+        offsetX: result.grid.offsetX,
+        offsetY: result.grid.offsetY,
+        cellWidth: result.grid.cellWidth,
+        cellHeight: result.grid.cellHeight,
+        rows: result.grid.rows,
+        cols: result.grid.cols,
+        gapX: result.grid.gapX,
+        gapY: result.grid.gapY,
+      });
+      message.success(
+        `Detected ${result.grid.rows}x${result.grid.cols} grid (${Math.round(result.grid.confidence * 100)}% confidence)`
+      );
+    } catch (error) {
+      message.error('Detection failed. Try adjusting sensitivity.');
+      console.error(error);
+    } finally {
+      setIsDetecting(false);
+    }
+  };
+
+  const handleSlice = async () => {
+    if (!imageUrl || !detection) return;
+
+    setIsProcessing(true);
+    try {
+      const img = await loadImage(imageUrl);
+      const results: SliceResult[] = [];
+
+      const cells = getAdjustedCells();
+
+      for (let i = 0; i < cells.length; i++) {
+        const cell = cells[i];
+        if (!showEmpty && cell.isEmpty) continue;
+
+        const canvas = document.createElement('canvas');
+        canvas.width = manualAdjust.cellWidth;
+        canvas.height = manualAdjust.cellHeight;
+        const ctx = canvas.getContext('2d')!;
+
+        ctx.drawImage(
+          img,
+          cell.x,
+          cell.y,
+          manualAdjust.cellWidth,
+          manualAdjust.cellHeight,
+          0,
+          0,
+          manualAdjust.cellWidth,
+          manualAdjust.cellHeight
+        );
+
+        const blob = await new Promise<Blob>((resolve) => {
+          canvas.toBlob((b) => resolve(b!), 'image/png');
+        });
+
+        results.push({
+          index: results.length,
+          row: Math.floor(i / manualAdjust.cols),
+          col: i % manualAdjust.cols,
+          blob,
+          dataUrl: canvas.toDataURL('image/png'),
+          width: manualAdjust.cellWidth,
+          height: manualAdjust.cellHeight,
+        });
+      }
+
+      setSlices(results);
+      message.success(`Sliced ${results.length} images`);
+    } catch (error) {
+      message.error('Slicing failed');
+      console.error(error);
+    } finally {
+      setIsProcessing(false);
+    }
+  };
+
+  const handleDownload = async () => {
+    if (slices.length === 0) return;
+    await downloadAllAsZip(slices, 'smart_slice');
+    message.success('Download started!');
+  };
+
+  const handleReset = () => {
+    setImageUrl('');
+    setDetection(null);
+    setSlices([]);
+  };
+
+  const loadImage = (url: string): Promise<HTMLImageElement> => {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = reject;
+      img.src = url;
+    });
+  };
+
+  const getAdjustedCells = useCallback((): DetectedCell[] => {
+    const cells: DetectedCell[] = [];
+    for (let row = 0; row < manualAdjust.rows; row++) {
+      for (let col = 0; col < manualAdjust.cols; col++) {
+        cells.push({
+          x: manualAdjust.offsetX + col * (manualAdjust.cellWidth + manualAdjust.gapX),
+          y: manualAdjust.offsetY + row * (manualAdjust.cellHeight + manualAdjust.gapY),
+          width: manualAdjust.cellWidth,
+          height: manualAdjust.cellHeight,
+          isEmpty: detection?.cells[row * manualAdjust.cols + col]?.isEmpty ?? false,
+        });
+      }
+    }
+    return cells;
+  }, [manualAdjust, detection]);
+
+  // Draw preview
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    const container = containerRef.current;
+    if (!canvas || !container || !imageUrl) return;
+
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const img = new Image();
+    img.onload = () => {
+      const containerWidth = container.clientWidth;
+      const maxHeight = 500;
+      const scale = Math.min(containerWidth / img.width, maxHeight / img.height, 1);
+
+      canvas.width = img.width * scale;
+      canvas.height = img.height * scale;
+
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+      if (detection || manualAdjust.rows > 0) {
+        const cells = getAdjustedCells();
+
+        // Draw detected bounds
+        if (detection) {
+          ctx.strokeStyle = 'rgba(34, 197, 94, 0.8)';
+          ctx.lineWidth = 2;
+          ctx.setLineDash([5, 5]);
+          ctx.strokeRect(
+            detection.bounds.left * scale,
+            detection.bounds.top * scale,
+            (detection.bounds.right - detection.bounds.left) * scale,
+            (detection.bounds.bottom - detection.bounds.top) * scale
+          );
+        }
+
+        // Draw cells
+        ctx.setLineDash([]);
+        cells.forEach((cell, idx) => {
+          const x = cell.x * scale;
+          const y = cell.y * scale;
+          const w = manualAdjust.cellWidth * scale;
+          const h = manualAdjust.cellHeight * scale;
+
+          // Fill
+          ctx.fillStyle = cell.isEmpty
+            ? 'rgba(239, 68, 68, 0.2)'
+            : 'rgba(59, 130, 246, 0.15)';
+          ctx.fillRect(x, y, w, h);
+
+          // Border
+          ctx.strokeStyle = cell.isEmpty
+            ? 'rgba(239, 68, 68, 0.8)'
+            : 'rgba(59, 130, 246, 1)';
+          ctx.lineWidth = 2;
+          ctx.strokeRect(x, y, w, h);
+
+          // Number
+          const centerX = x + w / 2;
+          const centerY = y + h / 2;
+          ctx.beginPath();
+          ctx.arc(centerX, centerY, 10, 0, Math.PI * 2);
+          ctx.fillStyle = cell.isEmpty ? 'rgba(239, 68, 68, 0.9)' : 'rgba(59, 130, 246, 0.9)';
+          ctx.fill();
+
+          ctx.fillStyle = 'white';
+          ctx.font = '10px sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(String(idx + 1), centerX, centerY);
+        });
+      }
+    };
+    img.src = imageUrl;
+  }, [imageUrl, detection, manualAdjust, getAdjustedCells]);
+
+  const nonEmptyCount = detection
+    ? getAdjustedCells().filter((c) => !c.isEmpty).length
+    : 0;
+  const emptyCount = detection
+    ? getAdjustedCells().filter((c) => c.isEmpty).length
+    : 0;
+
+  return (
+    <div className="min-h-screen bg-gray-100 py-8 px-4">
+      <div className="max-w-7xl mx-auto">
+        {/* Header */}
+        <div className="text-center mb-8">
+          <h1 className="text-3xl font-bold text-gray-800 flex items-center justify-center gap-2">
+            <ScanOutlined className="text-green-500" />
+            Smart Detection Mode
+          </h1>
+          <p className="text-gray-500 mt-2">
+            Automatically detect grid structure from sprite sheets
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          {/* Left Panel - Preview */}
+          <div className="lg:col-span-2 space-y-4">
+            {!imageUrl && (
+              <Card>
+                <ImageUploader onImageLoad={handleImageLoad} />
+              </Card>
+            )}
+
+            {imageUrl && (
+              <Card
+                title="Detection Preview"
+                extra={
+                  <Button icon={<ReloadOutlined />} onClick={handleReset} size="small">
+                    Reset
+                  </Button>
+                }
+              >
+                <div ref={containerRef} className="w-full flex flex-col items-center gap-4">
+                  <canvas
+                    ref={canvasRef}
+                    className="border border-gray-200 rounded-lg shadow-sm"
+                  />
+                  <div className="text-xs text-gray-500 flex items-center gap-4">
+                    <span className="flex items-center gap-1">
+                      <span className="w-3 h-3 bg-blue-500/20 border-2 border-blue-500 inline-block rounded"></span>
+                      Content cells
+                    </span>
+                    <span className="flex items-center gap-1">
+                      <span className="w-3 h-3 bg-red-500/20 border-2 border-red-500 inline-block rounded"></span>
+                      Empty cells
+                    </span>
+                    <span className="flex items-center gap-1">
+                      <span className="w-3 h-0.5 bg-green-500 inline-block border-dashed"></span>
+                      Detected bounds
+                    </span>
+                  </div>
+                </div>
+              </Card>
+            )}
+
+            {/* Results */}
+            {slices.length > 0 && (
+              <Card title={`Sliced Results (${slices.length} images)`}>
+                <div className="grid grid-cols-6 sm:grid-cols-8 md:grid-cols-10 gap-2">
+                  {slices.map((slice) => (
+                    <div
+                      key={slice.index}
+                      className="border border-gray-200 rounded overflow-hidden bg-white"
+                    >
+                      <img src={slice.dataUrl} alt={`Slice ${slice.index + 1}`} className="w-full" />
+                      <div className="text-xs text-center py-0.5 bg-gray-100">
+                        #{slice.index + 1}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </Card>
+            )}
+          </div>
+
+          {/* Right Panel - Config */}
+          <div className="space-y-4">
+            {/* Detection Controls */}
+            <Card title="Detection Settings">
+              <div className="space-y-4">
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-2">
+                    Sensitivity: {sensitivity}
+                  </label>
+                  <Slider
+                    min={0.01}
+                    max={0.3}
+                    step={0.01}
+                    value={sensitivity}
+                    onChange={setSensitivity}
+                    disabled={isDetecting}
+                  />
+                  <div className="text-xs text-gray-400 mt-1">
+                    Lower = detect finer details, Higher = ignore noise
+                  </div>
+                </div>
+
+                <Button
+                  type="primary"
+                  icon={<ScanOutlined />}
+                  onClick={handleDetect}
+                  loading={isDetecting}
+                  disabled={!imageUrl}
+                  block
+                  size="large"
+                >
+                  {isDetecting ? 'Detecting...' : 'Auto Detect Grid'}
+                </Button>
+              </div>
+            </Card>
+
+            {/* Detection Result */}
+            {detection && (
+              <Card
+                title={
+                  <Space>
+                    Detection Result
+                    <Tag color={detection.grid.confidence > 0.7 ? 'green' : 'orange'}>
+                      {Math.round(detection.grid.confidence * 100)}% confidence
+                    </Tag>
+                  </Space>
+                }
+              >
+                <Row gutter={[16, 16]}>
+                  <Col span={12}>
+                    <Statistic title="Rows" value={manualAdjust.rows} />
+                  </Col>
+                  <Col span={12}>
+                    <Statistic title="Cols" value={manualAdjust.cols} />
+                  </Col>
+                  <Col span={12}>
+                    <Statistic
+                      title="Cell Size"
+                      value={`${manualAdjust.cellWidth}×${manualAdjust.cellHeight}`}
+                    />
+                  </Col>
+                  <Col span={12}>
+                    <Statistic title="Total" value={manualAdjust.rows * manualAdjust.cols} />
+                  </Col>
+                </Row>
+
+                <Divider className="my-3" />
+
+                <Row gutter={[8, 8]}>
+                  <Col span={12}>
+                    <Tag color="blue">{nonEmptyCount} content</Tag>
+                  </Col>
+                  <Col span={12}>
+                    <Tag color="red">{emptyCount} empty</Tag>
+                  </Col>
+                </Row>
+              </Card>
+            )}
+
+            {/* Manual Adjustments */}
+            {detection && (
+              <Card title="Fine-tune" size="small">
+                <div className="space-y-3">
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="text-xs text-gray-500">Rows</label>
+                      <InputNumber
+                        size="small"
+                        min={1}
+                        value={manualAdjust.rows}
+                        onChange={(v) => setManualAdjust((p) => ({ ...p, rows: v || 1 }))}
+                        className="w-full"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs text-gray-500">Cols</label>
+                      <InputNumber
+                        size="small"
+                        min={1}
+                        value={manualAdjust.cols}
+                        onChange={(v) => setManualAdjust((p) => ({ ...p, cols: v || 1 }))}
+                        className="w-full"
+                      />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="text-xs text-gray-500">Offset X</label>
+                      <InputNumber
+                        size="small"
+                        min={0}
+                        value={manualAdjust.offsetX}
+                        onChange={(v) => setManualAdjust((p) => ({ ...p, offsetX: v || 0 }))}
+                        className="w-full"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs text-gray-500">Offset Y</label>
+                      <InputNumber
+                        size="small"
+                        min={0}
+                        value={manualAdjust.offsetY}
+                        onChange={(v) => setManualAdjust((p) => ({ ...p, offsetY: v || 0 }))}
+                        className="w-full"
+                      />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="text-xs text-gray-500">Cell Width</label>
+                      <InputNumber
+                        size="small"
+                        min={1}
+                        value={manualAdjust.cellWidth}
+                        onChange={(v) => setManualAdjust((p) => ({ ...p, cellWidth: v || 1 }))}
+                        className="w-full"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs text-gray-500">Cell Height</label>
+                      <InputNumber
+                        size="small"
+                        min={1}
+                        value={manualAdjust.cellHeight}
+                        onChange={(v) => setManualAdjust((p) => ({ ...p, cellHeight: v || 1 }))}
+                        className="w-full"
+                      />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="text-xs text-gray-500">Gap X</label>
+                      <InputNumber
+                        size="small"
+                        min={0}
+                        value={manualAdjust.gapX}
+                        onChange={(v) => setManualAdjust((p) => ({ ...p, gapX: v || 0 }))}
+                        className="w-full"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs text-gray-500">Gap Y</label>
+                      <InputNumber
+                        size="small"
+                        min={0}
+                        value={manualAdjust.gapY}
+                        onChange={(v) => setManualAdjust((p) => ({ ...p, gapY: v || 0 }))}
+                        className="w-full"
+                      />
+                    </div>
+                  </div>
+                </div>
+              </Card>
+            )}
+
+            {/* Actions */}
+            {detection && (
+              <Card>
+                <Space direction="vertical" className="w-full">
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="text-sm">Include empty cells</span>
+                    <Switch
+                      checked={showEmpty}
+                      onChange={setShowEmpty}
+                      checkedChildren={<EyeOutlined />}
+                      unCheckedChildren={<EyeInvisibleOutlined />}
+                    />
+                  </div>
+
+                  <Button
+                    type="primary"
+                    icon={<ScanOutlined />}
+                    onClick={handleSlice}
+                    loading={isProcessing}
+                    block
+                    size="large"
+                  >
+                    Slice Image
+                  </Button>
+
+                  {slices.length > 0 && (
+                    <Button
+                      icon={<DownloadOutlined />}
+                      onClick={handleDownload}
+                      block
+                      size="large"
+                    >
+                      Download All (ZIP)
+                    </Button>
+                  )}
+                </Space>
+              </Card>
+            )}
+
+            {/* Upload new */}
+            {imageUrl && (
+              <Card size="small">
+                <ImageUploader onImageLoad={handleImageLoad} disabled={isDetecting || isProcessing} />
+              </Card>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
