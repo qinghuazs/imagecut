@@ -12,6 +12,7 @@ import {
   Divider,
   Switch,
   InputNumber,
+  Image,
 } from 'antd';
 import {
   ScanOutlined,
@@ -19,6 +20,7 @@ import {
   ReloadOutlined,
   EyeOutlined,
   EyeInvisibleOutlined,
+  ZoomInOutlined,
 } from '@ant-design/icons';
 import ImageUploader from '../../components/ImageUploader';
 import { smartDetect } from '../../utils/smartDetector';
@@ -154,7 +156,7 @@ export default function SmartModePage() {
 
   const loadImage = (url: string): Promise<HTMLImageElement> => {
     return new Promise((resolve, reject) => {
-      const img = new Image();
+      const img = new window.Image();
       img.onload = () => resolve(img);
       img.onerror = reject;
       img.src = url;
@@ -186,7 +188,7 @@ export default function SmartModePage() {
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const img = new Image();
+    const img = new window.Image();
     img.onload = () => {
       const containerWidth = container.clientWidth;
       const maxHeight = 500;
@@ -317,20 +319,53 @@ export default function SmartModePage() {
 
             {/* Results */}
             {slices.length > 0 && (
-              <Card title={`Sliced Results (${slices.length} images)`}>
-                <div className="grid grid-cols-6 sm:grid-cols-8 md:grid-cols-10 gap-2">
-                  {slices.map((slice) => (
-                    <div
-                      key={slice.index}
-                      className="border border-gray-200 rounded overflow-hidden bg-white"
-                    >
-                      <img src={slice.dataUrl} alt={`Slice ${slice.index + 1}`} className="w-full" />
-                      <div className="text-xs text-center py-0.5 bg-gray-100">
-                        #{slice.index + 1}
+              <Card
+                title={`Sliced Results (${slices.length} images)`}
+                extra={
+                  <Space className="text-gray-500 text-sm">
+                    <ZoomInOutlined />
+                    <span>Click to preview</span>
+                  </Space>
+                }
+              >
+                <Image.PreviewGroup
+                  preview={{
+                    countRender: (current, total) => (
+                      <span style={{ color: '#fff', fontSize: 16 }}>
+                        {current} / {total}
+                      </span>
+                    ),
+                  }}
+                >
+                  <div className="grid grid-cols-6 sm:grid-cols-8 md:grid-cols-10 gap-2">
+                    {slices.map((slice) => (
+                      <div
+                        key={slice.index}
+                        className="relative group border border-gray-200 rounded overflow-hidden bg-white"
+                      >
+                        <Image
+                          src={slice.dataUrl}
+                          alt={`Slice ${slice.index + 1}`}
+                          className="w-full cursor-zoom-in"
+                          preview={{
+                            mask: (
+                              <div className="flex flex-col items-center justify-center h-full">
+                                <ZoomInOutlined className="text-lg" />
+                                <span className="text-xs mt-1">Preview</span>
+                              </div>
+                            ),
+                          }}
+                        />
+                        <div className="text-xs text-center py-0.5 bg-gray-100">
+                          #{slice.index + 1}
+                          <span className="ml-1 text-gray-400">
+                            ({slice.width}×{slice.height})
+                          </span>
+                        </div>
                       </div>
-                    </div>
-                  ))}
-                </div>
+                    ))}
+                  </div>
+                </Image.PreviewGroup>
               </Card>
             )}
           </div>
