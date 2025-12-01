@@ -248,10 +248,27 @@ export default function PreviewCanvas({
       // Draw grid lines
       const slices = calculateSliceInfo();
 
-      // Draw slice rectangles with dashed lines
-      ctx.strokeStyle = 'rgba(59, 130, 246, 0.6)';
-      ctx.lineWidth = 1;
-      ctx.setLineDash([5, 5]);
+      // Draw semi-transparent overlay for each slice
+      slices.forEach((slice) => {
+        const x = slice.x * newScale;
+        const y = slice.y * newScale;
+        const w = slice.width * newScale;
+        const h = slice.height * newScale;
+
+        // Alternating colors for better visibility
+        const isEven = (slice.row + slice.col) % 2 === 0;
+        ctx.fillStyle = isEven ? 'rgba(59, 130, 246, 0.08)' : 'rgba(59, 130, 246, 0.15)';
+        ctx.fillRect(x, y, w, h);
+      });
+
+      // Draw slice rectangles with solid bright lines (with shadow for contrast)
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.5)';
+      ctx.shadowBlur = 2;
+      ctx.shadowOffsetX = 1;
+      ctx.shadowOffsetY = 1;
+      ctx.strokeStyle = 'rgba(59, 130, 246, 1)';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([]);
 
       slices.forEach((slice) => {
         ctx.strokeRect(
@@ -261,6 +278,12 @@ export default function PreviewCanvas({
           slice.height * newScale
         );
       });
+
+      // Reset shadow
+      ctx.shadowColor = 'transparent';
+      ctx.shadowBlur = 0;
+      ctx.shadowOffsetX = 0;
+      ctx.shadowOffsetY = 0;
 
       // Draw draggable guide lines (solid, thicker)
       ctx.setLineDash([]);
@@ -353,12 +376,12 @@ export default function PreviewCanvas({
       />
       <div className="text-xs text-gray-500 flex items-center gap-4">
         <span className="flex items-center gap-1">
-          <span className="w-3 h-0.5 bg-red-500 inline-block"></span>
-          Drag the red guides to adjust offset
+          <span className="w-3 h-1 bg-red-500 inline-block rounded"></span>
+          Drag red lines to adjust offset
         </span>
         <span className="flex items-center gap-1">
-          <span className="w-3 h-0.5 bg-blue-500 inline-block border-dashed"></span>
-          Grid preview
+          <span className="w-3 h-1 bg-blue-500 inline-block rounded"></span>
+          Grid lines
         </span>
       </div>
     </div>
