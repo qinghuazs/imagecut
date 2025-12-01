@@ -93,6 +93,7 @@ function App() {
                   imageSize={imageSize}
                   gridConfig={gridConfig}
                   onSliceInfoChange={setSliceInfo}
+                  onGridConfigChange={setGridConfig}
                 />
               </Card>
             )}

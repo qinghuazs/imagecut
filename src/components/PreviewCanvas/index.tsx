@@ -1,4 +1,4 @@
-import { useRef, useEffect } from 'react';
+import { useRef, useEffect, useState, useCallback } from 'react';
 import type { GridConfig, ImageSize, SliceInfo } from '../../types';
 
 interface PreviewCanvasProps {
@@ -6,23 +6,33 @@ interface PreviewCanvasProps {
   imageSize: ImageSize;
   gridConfig: GridConfig;
   onSliceInfoChange?: (slices: SliceInfo[]) => void;
+  onGridConfigChange?: (config: GridConfig) => void;
 }
+
+type DragType = 'none' | 'offsetX' | 'offsetY' | 'right' | 'bottom';
+
+const DRAG_THRESHOLD = 8; // pixels for hit detection
 
 export default function PreviewCanvas({
   imageUrl,
   imageSize,
   gridConfig,
   onSliceInfoChange,
+  onGridConfigChange,
 }: PreviewCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const [scale, setScale] = useState(1);
+  const [isDragging, setIsDragging] = useState(false);
+  const [dragType, setDragType] = useState<DragType>('none');
+  const [dragStart, setDragStart] = useState({ x: 0, y: 0 });
+  const [initialConfig, setInitialConfig] = useState<GridConfig>(gridConfig);
 
   // Calculate slice info
-  const calculateSliceInfo = (): SliceInfo[] => {
+  const calculateSliceInfo = useCallback((): SliceInfo[] => {
     const { rows, cols, offsetX, offsetY, gapX, gapY } = gridConfig;
     const { width, height } = imageSize;
 
-    // Calculate available area
     const availableWidth = width - offsetX - (cols - 1) * gapX;
     const availableHeight = height - offsetY - (rows - 1) * gapY;
 
@@ -49,9 +59,167 @@ export default function PreviewCanvas({
     }
 
     return slices;
+  }, [gridConfig, imageSize]);
+
+  // Get guide line positions (in canvas coordinates)
+  const getGuideLines = useCallback(() => {
+    const { rows, cols, offsetX, offsetY, gapX, gapY } = gridConfig;
+    const { width, height } = imageSize;
+
+    const availableWidth = width - offsetX - (cols - 1) * gapX;
+    const availableHeight = height - offsetY - (rows - 1) * gapY;
+    const sliceWidth = Math.floor(availableWidth / cols);
+    const sliceHeight = Math.floor(availableHeight / rows);
+
+    return {
+      // Left edge (offsetX)
+      left: offsetX * scale,
+      // Top edge (offsetY)
+      top: offsetY * scale,
+      // Right edge
+      right: (offsetX + cols * sliceWidth + (cols - 1) * gapX) * scale,
+      // Bottom edge
+      bottom: (offsetY + rows * sliceHeight + (rows - 1) * gapY) * scale,
+    };
+  }, [gridConfig, imageSize, scale]);
+
+  // Detect which guide line is being hovered
+  const detectDragType = useCallback(
+    (x: number, y: number): DragType => {
+      const lines = getGuideLines();
+      const canvas = canvasRef.current;
+      if (!canvas) return 'none';
+
+      // Check left edge (offsetX)
+      if (Math.abs(x - lines.left) < DRAG_THRESHOLD && y >= lines.top && y <= lines.bottom) {
+        return 'offsetX';
+      }
+      // Check top edge (offsetY)
+      if (Math.abs(y - lines.top) < DRAG_THRESHOLD && x >= lines.left && x <= lines.right) {
+        return 'offsetY';
+      }
+      // Check right edge
+      if (Math.abs(x - lines.right) < DRAG_THRESHOLD && y >= lines.top && y <= lines.bottom) {
+        return 'right';
+      }
+      // Check bottom edge
+      if (Math.abs(y - lines.bottom) < DRAG_THRESHOLD && x >= lines.left && x <= lines.right) {
+        return 'bottom';
+      }
+
+      return 'none';
+    },
+    [getGuideLines]
+  );
+
+  // Get cursor style based on drag type
+  const getCursor = (type: DragType): string => {
+    switch (type) {
+      case 'offsetX':
+      case 'right':
+        return 'ew-resize';
+      case 'offsetY':
+      case 'bottom':
+        return 'ns-resize';
+      default:
+        return 'default';
+    }
   };
 
-  // Draw grid overlay
+  // Handle mouse move for cursor and dragging
+  const handleMouseMove = useCallback(
+    (e: React.MouseEvent<HTMLCanvasElement>) => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+
+      const rect = canvas.getBoundingClientRect();
+      const x = e.clientX - rect.left;
+      const y = e.clientY - rect.top;
+
+      if (isDragging && onGridConfigChange) {
+        const deltaX = (x - dragStart.x) / scale;
+        const deltaY = (y - dragStart.y) / scale;
+
+        let newConfig = { ...initialConfig };
+
+        switch (dragType) {
+          case 'offsetX':
+            newConfig.offsetX = Math.max(0, Math.round(initialConfig.offsetX + deltaX));
+            break;
+          case 'offsetY':
+            newConfig.offsetY = Math.max(0, Math.round(initialConfig.offsetY + deltaY));
+            break;
+          case 'right':
+            // Adjust gap or offset from right side
+            const newOffsetX = Math.max(0, Math.round(initialConfig.offsetX - deltaX));
+            newConfig.offsetX = newOffsetX;
+            break;
+          case 'bottom':
+            const newOffsetY = Math.max(0, Math.round(initialConfig.offsetY - deltaY));
+            newConfig.offsetY = newOffsetY;
+            break;
+        }
+
+        onGridConfigChange(newConfig);
+      } else {
+        // Update cursor based on hover
+        const type = detectDragType(x, y);
+        canvas.style.cursor = getCursor(type);
+      }
+    },
+    [isDragging, dragStart, dragType, initialConfig, scale, onGridConfigChange, detectDragType]
+  );
+
+  // Handle mouse down
+  const handleMouseDown = useCallback(
+    (e: React.MouseEvent<HTMLCanvasElement>) => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+
+      const rect = canvas.getBoundingClientRect();
+      const x = e.clientX - rect.left;
+      const y = e.clientY - rect.top;
+
+      const type = detectDragType(x, y);
+      if (type !== 'none') {
+        setIsDragging(true);
+        setDragType(type);
+        setDragStart({ x, y });
+        setInitialConfig({ ...gridConfig });
+        e.preventDefault();
+      }
+    },
+    [detectDragType, gridConfig]
+  );
+
+  // Handle mouse up
+  const handleMouseUp = useCallback(() => {
+    setIsDragging(false);
+    setDragType('none');
+  }, []);
+
+  // Handle mouse leave
+  const handleMouseLeave = useCallback(() => {
+    if (!isDragging) {
+      const canvas = canvasRef.current;
+      if (canvas) {
+        canvas.style.cursor = 'default';
+      }
+    }
+  }, [isDragging]);
+
+  // Add global mouse up listener
+  useEffect(() => {
+    const handleGlobalMouseUp = () => {
+      setIsDragging(false);
+      setDragType('none');
+    };
+
+    window.addEventListener('mouseup', handleGlobalMouseUp);
+    return () => window.removeEventListener('mouseup', handleGlobalMouseUp);
+  }, []);
+
+  // Draw canvas
   useEffect(() => {
     const canvas = canvasRef.current;
     const container = containerRef.current;
@@ -68,6 +236,7 @@ export default function PreviewCanvas({
       const scaleX = containerWidth / img.width;
       const scaleY = maxHeight / img.height;
       const newScale = Math.min(scaleX, scaleY, 1);
+      setScale(newScale);
 
       // Set canvas size
       canvas.width = img.width * newScale;
@@ -79,7 +248,8 @@ export default function PreviewCanvas({
       // Draw grid lines
       const slices = calculateSliceInfo();
 
-      ctx.strokeStyle = 'rgba(59, 130, 246, 0.8)';
+      // Draw slice rectangles with dashed lines
+      ctx.strokeStyle = 'rgba(59, 130, 246, 0.6)';
       ctx.lineWidth = 1;
       ctx.setLineDash([5, 5]);
 
@@ -92,10 +262,62 @@ export default function PreviewCanvas({
         );
       });
 
-      // Draw slice numbers
+      // Draw draggable guide lines (solid, thicker)
       ctx.setLineDash([]);
+      ctx.strokeStyle = 'rgba(239, 68, 68, 0.9)'; // Red color for draggable lines
+      ctx.lineWidth = 3;
+
+      const lines = {
+        left: gridConfig.offsetX * newScale,
+        top: gridConfig.offsetY * newScale,
+        right:
+          (gridConfig.offsetX +
+            gridConfig.cols *
+              Math.floor(
+                (imageSize.width - gridConfig.offsetX - (gridConfig.cols - 1) * gridConfig.gapX) /
+                  gridConfig.cols
+              ) +
+            (gridConfig.cols - 1) * gridConfig.gapX) *
+          newScale,
+        bottom:
+          (gridConfig.offsetY +
+            gridConfig.rows *
+              Math.floor(
+                (imageSize.height - gridConfig.offsetY - (gridConfig.rows - 1) * gridConfig.gapY) /
+                  gridConfig.rows
+              ) +
+            (gridConfig.rows - 1) * gridConfig.gapY) *
+          newScale,
+      };
+
+      // Left line (offsetX)
+      ctx.beginPath();
+      ctx.moveTo(lines.left, 0);
+      ctx.lineTo(lines.left, canvas.height);
+      ctx.stroke();
+
+      // Top line (offsetY)
+      ctx.beginPath();
+      ctx.moveTo(0, lines.top);
+      ctx.lineTo(canvas.width, lines.top);
+      ctx.stroke();
+
+      // Draw drag handles
+      ctx.fillStyle = 'rgba(239, 68, 68, 1)';
+
+      // Left handle
+      ctx.beginPath();
+      ctx.arc(lines.left, canvas.height / 2, 6, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Top handle
+      ctx.beginPath();
+      ctx.arc(canvas.width / 2, lines.top, 6, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Draw slice numbers
       ctx.fillStyle = 'rgba(59, 130, 246, 0.9)';
-      ctx.font = `${Math.max(12, 14 * newScale)}px sans-serif`;
+      ctx.font = `${Math.max(10, 12 * newScale)}px sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
 
@@ -103,14 +325,12 @@ export default function PreviewCanvas({
         const centerX = (slice.x + slice.width / 2) * newScale;
         const centerY = (slice.y + slice.height / 2) * newScale;
 
-        // Draw background circle
-        const radius = Math.max(10, 12 * newScale);
+        const radius = Math.max(8, 10 * newScale);
         ctx.beginPath();
         ctx.arc(centerX, centerY, radius, 0, Math.PI * 2);
         ctx.fillStyle = 'rgba(59, 130, 246, 0.8)';
         ctx.fill();
 
-        // Draw number
         ctx.fillStyle = 'white';
         ctx.fillText(String(slice.index + 1), centerX, centerY);
       });
@@ -119,14 +339,28 @@ export default function PreviewCanvas({
       onSliceInfoChange?.(slices);
     };
     img.src = imageUrl;
-  }, [imageUrl, imageSize, gridConfig]);
+  }, [imageUrl, imageSize, gridConfig, calculateSliceInfo, onSliceInfoChange]);
 
   return (
-    <div ref={containerRef} className="w-full flex justify-center">
+    <div ref={containerRef} className="w-full flex flex-col items-center gap-2">
       <canvas
         ref={canvasRef}
         className="border border-gray-200 rounded-lg shadow-sm"
+        onMouseMove={handleMouseMove}
+        onMouseDown={handleMouseDown}
+        onMouseUp={handleMouseUp}
+        onMouseLeave={handleMouseLeave}
       />
+      <div className="text-xs text-gray-500 flex items-center gap-4">
+        <span className="flex items-center gap-1">
+          <span className="w-3 h-0.5 bg-red-500 inline-block"></span>
+          Drag the red guides to adjust offset
+        </span>
+        <span className="flex items-center gap-1">
+          <span className="w-3 h-0.5 bg-blue-500 inline-block border-dashed"></span>
+          Grid preview
+        </span>
+      </div>
     </div>
   );
 }
