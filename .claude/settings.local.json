@@ -7,7 +7,9 @@
       "mcp__serena__list_dir",
       "mcp__serena__get_symbols_overview",
       "Bash(cat:*)",
-      "Bash(tree:*)"
+      "Bash(tree:*)",
+      "Bash(npm run lint)",
+      "Bash(npm run dev:*)"
     ],
     "deny": [],
     "ask": []

@@ -103,53 +103,177 @@ function loadImage(url: string): Promise<HTMLImageElement> {
 
 /**
  * Detect the bounding box of non-empty content
+ * Optimized for tight edge detection
  */
 function detectContentBounds(
   imageData: ImageData,
   sensitivity: number
 ): { left: number; top: number; right: number; bottom: number } {
   const { data, width, height } = imageData;
-  const threshold = Math.floor(255 * sensitivity);
 
-  let left = width;
-  let top = height;
-  let right = 0;
-  let bottom = 0;
+  // Use stricter thresholds for tighter bounds
+  const alphaThreshold = Math.max(10, Math.floor(255 * sensitivity * 0.5)); // Stricter alpha threshold
+  const colorThreshold = Math.floor(255 * sensitivity);
 
-  // Detect background color from corners
-  const bgColor = detectBackgroundColor(imageData);
+  // Detect background color with improved sampling
+  const bgColor = detectBackgroundColorEnhanced(imageData);
 
-  for (let y = 0; y < height; y++) {
+  // Helper function to check if a pixel is content (not background)
+  const isContentPixel = (x: number, y: number): boolean => {
+    const idx = (y * width + x) * 4;
+    const r = data[idx];
+    const g = data[idx + 1];
+    const b = data[idx + 2];
+    const a = data[idx + 3];
+
+    // Skip fully transparent pixels
+    if (a < alphaThreshold) return false;
+
+    // Calculate color distance from background
+    const colorDiff = Math.sqrt(
+      Math.pow(r - bgColor.r, 2) +
+      Math.pow(g - bgColor.g, 2) +
+      Math.pow(b - bgColor.b, 2)
+    );
+
+    // Consider as content if significantly different from background
+    return colorDiff > colorThreshold * 1.5;
+  };
+
+  // Scan from top to find first content row
+  let top = 0;
+  topScan: for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
-      const idx = (y * width + x) * 4;
-      const r = data[idx];
-      const g = data[idx + 1];
-      const b = data[idx + 2];
-      const a = data[idx + 3];
-
-      // Check if pixel is different from background
-      const isContent =
-        a > threshold &&
-        (Math.abs(r - bgColor.r) > threshold ||
-          Math.abs(g - bgColor.g) > threshold ||
-          Math.abs(b - bgColor.b) > threshold);
-
-      if (isContent) {
-        left = Math.min(left, x);
-        top = Math.min(top, y);
-        right = Math.max(right, x);
-        bottom = Math.max(bottom, y);
+      if (isContentPixel(x, y)) {
+        top = y;
+        break topScan;
       }
     }
   }
 
-  // Return exact content bounds (no padding, tight fit)
+  // Scan from bottom to find last content row
+  let bottom = height - 1;
+  bottomScan: for (let y = height - 1; y >= top; y--) {
+    for (let x = 0; x < width; x++) {
+      if (isContentPixel(x, y)) {
+        bottom = y;
+        break bottomScan;
+      }
+    }
+  }
+
+  // Scan from left to find first content column
+  let left = 0;
+  leftScan: for (let x = 0; x < width; x++) {
+    for (let y = top; y <= bottom; y++) {
+      if (isContentPixel(x, y)) {
+        left = x;
+        break leftScan;
+      }
+    }
+  }
+
+  // Scan from right to find last content column
+  let right = width - 1;
+  rightScan: for (let x = width - 1; x >= left; x--) {
+    for (let y = top; y <= bottom; y++) {
+      if (isContentPixel(x, y)) {
+        right = x;
+        break rightScan;
+      }
+    }
+  }
+
+  // Return exact content bounds (tight fit to content edges)
   return {
     left,
     top,
     right,
     bottom,
   };
+}
+
+/**
+ * Enhanced background color detection using edge sampling
+ */
+function detectBackgroundColorEnhanced(imageData: ImageData): { r: number; g: number; b: number } {
+  const { data, width, height } = imageData;
+  const samples: { r: number; g: number; b: number; a: number }[] = [];
+
+  // Sample from all four edges, not just corners
+  const samplePoints: [number, number][] = [];
+
+  // Top edge samples
+  for (let x = 0; x < width; x += Math.max(1, Math.floor(width / 10))) {
+    samplePoints.push([x, 0]);
+  }
+  // Bottom edge samples
+  for (let x = 0; x < width; x += Math.max(1, Math.floor(width / 10))) {
+    samplePoints.push([x, height - 1]);
+  }
+  // Left edge samples
+  for (let y = 0; y < height; y += Math.max(1, Math.floor(height / 10))) {
+    samplePoints.push([0, y]);
+  }
+  // Right edge samples
+  for (let y = 0; y < height; y += Math.max(1, Math.floor(height / 10))) {
+    samplePoints.push([width - 1, y]);
+  }
+
+  for (const [x, y] of samplePoints) {
+    const idx = (y * width + x) * 4;
+    samples.push({
+      r: data[idx],
+      g: data[idx + 1],
+      b: data[idx + 2],
+      a: data[idx + 3],
+    });
+  }
+
+  // Find the most common color (mode) for better background detection
+  // Group similar colors together
+  const colorGroups: Map<string, { r: number; g: number; b: number; count: number }> = new Map();
+  const tolerance = 30;
+
+  for (const sample of samples) {
+    // Skip transparent pixels
+    if (sample.a < 128) continue;
+
+    let foundGroup = false;
+    for (const [, group] of colorGroups) {
+      if (
+        Math.abs(sample.r - group.r) < tolerance &&
+        Math.abs(sample.g - group.g) < tolerance &&
+        Math.abs(sample.b - group.b) < tolerance
+      ) {
+        // Update group average
+        group.r = Math.round((group.r * group.count + sample.r) / (group.count + 1));
+        group.g = Math.round((group.g * group.count + sample.g) / (group.count + 1));
+        group.b = Math.round((group.b * group.count + sample.b) / (group.count + 1));
+        group.count++;
+        foundGroup = true;
+        break;
+      }
+    }
+
+    if (!foundGroup) {
+      const key = `${sample.r}-${sample.g}-${sample.b}`;
+      colorGroups.set(key, { r: sample.r, g: sample.g, b: sample.b, count: 1 });
+    }
+  }
+
+  // Return the most common color group
+  let maxCount = 0;
+  let bgColor = { r: 255, g: 255, b: 255 }; // Default to white
+
+  for (const [, group] of colorGroups) {
+    if (group.count > maxCount) {
+      maxCount = group.count;
+      bgColor = { r: group.r, g: group.g, b: group.b };
+    }
+  }
+
+  return bgColor;
 }
 
 /**
