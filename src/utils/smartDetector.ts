@@ -111,86 +111,166 @@ function detectContentBounds(
 ): { left: number; top: number; right: number; bottom: number } {
   const { data, width, height } = imageData;
 
-  // Use stricter thresholds for tighter bounds
-  const alphaThreshold = Math.max(10, Math.floor(255 * sensitivity * 0.5)); // Stricter alpha threshold
-  const colorThreshold = Math.floor(255 * sensitivity);
+  // Adaptive thresholds for detecting semi-transparent edges
+  const strongAlphaThreshold = Math.max(15, Math.floor(255 * sensitivity * 0.4));
+  const weakAlphaThreshold = Math.max(8, Math.floor(strongAlphaThreshold * 0.6));
+  const baseColorThreshold = Math.floor(255 * sensitivity);
+  const strongColorThreshold = Math.max(25, Math.floor(baseColorThreshold * 1.5));
+  const looseColorThreshold = Math.max(6, Math.floor(baseColorThreshold * 0.7));
+  const gradientThreshold = Math.max(12, Math.floor(255 * Math.min(0.4 + sensitivity, 0.9)));
 
-  // Detect background color with improved sampling
   const bgColor = detectBackgroundColorEnhanced(imageData);
+  const rowScores = new Array<number>(height).fill(0);
+  const colScores = new Array<number>(width).fill(0);
 
-  // Helper function to check if a pixel is content (not background)
-  const isContentPixel = (x: number, y: number): boolean => {
-    const idx = (y * width + x) * 4;
-    const r = data[idx];
-    const g = data[idx + 1];
-    const b = data[idx + 2];
-    const a = data[idx + 3];
+  let contentPixelCount = 0;
 
-    // Skip fully transparent pixels
-    if (a < alphaThreshold) return false;
-
-    // Calculate color distance from background
-    const colorDiff = Math.sqrt(
-      Math.pow(r - bgColor.r, 2) +
-      Math.pow(g - bgColor.g, 2) +
-      Math.pow(b - bgColor.b, 2)
-    );
-
-    // Consider as content if significantly different from background
-    return colorDiff > colorThreshold * 1.5;
-  };
-
-  // Scan from top to find first content row
-  let top = 0;
-  topScan: for (let y = 0; y < height; y++) {
+  for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
-      if (isContentPixel(x, y)) {
-        top = y;
-        break topScan;
+      const idx = (y * width + x) * 4;
+      const r = data[idx];
+      const g = data[idx + 1];
+      const b = data[idx + 2];
+      const a = data[idx + 3];
+
+      if (a < weakAlphaThreshold) continue;
+
+      const colorDiff = Math.sqrt(
+        Math.pow(r - bgColor.r, 2) +
+        Math.pow(g - bgColor.g, 2) +
+        Math.pow(b - bgColor.b, 2)
+      );
+
+      const centerLuma = computeLumaFromValues(r, g, b, a);
+      const gradient = computeGradientMagnitude(data, width, height, x, y, centerLuma);
+
+      const hasStrongColor = a >= strongAlphaThreshold && colorDiff > strongColorThreshold;
+      const hasStrongGradient = gradient > gradientThreshold;
+      const hasEdgeSignal = colorDiff > looseColorThreshold && gradient > gradientThreshold * 0.5;
+
+      if (hasStrongColor || hasStrongGradient || hasEdgeSignal) {
+        rowScores[y]++;
+        colScores[x]++;
+        contentPixelCount++;
       }
     }
   }
 
-  // Scan from bottom to find last content row
-  let bottom = height - 1;
-  bottomScan: for (let y = height - 1; y >= top; y--) {
-    for (let x = 0; x < width; x++) {
-      if (isContentPixel(x, y)) {
-        bottom = y;
-        break bottomScan;
-      }
-    }
+  if (contentPixelCount === 0) {
+    return {
+      left: 0,
+      top: 0,
+      right: width - 1,
+      bottom: height - 1,
+    };
   }
 
-  // Scan from left to find first content column
-  let left = 0;
-  leftScan: for (let x = 0; x < width; x++) {
-    for (let y = top; y <= bottom; y++) {
-      if (isContentPixel(x, y)) {
-        left = x;
-        break leftScan;
-      }
-    }
-  }
+  const rowStrictThreshold = Math.max(1, Math.floor(width * 0.01));
+  const colStrictThreshold = Math.max(1, Math.floor(height * 0.01));
+  const rowFringeThreshold = Math.max(1, Math.floor(rowStrictThreshold / 4));
+  const colFringeThreshold = Math.max(1, Math.floor(colStrictThreshold / 4));
 
-  // Scan from right to find last content column
-  let right = width - 1;
-  rightScan: for (let x = width - 1; x >= left; x--) {
-    for (let y = top; y <= bottom; y++) {
-      if (isContentPixel(x, y)) {
-        right = x;
-        break rightScan;
-      }
-    }
-  }
+  let top = findBoundaryIndex(rowScores, rowStrictThreshold);
+  if (top === -1) top = findBoundaryIndex(rowScores, 1);
+  if (top === -1) top = 0;
 
-  // Return exact content bounds (tight fit to content edges)
+  let bottom = findBoundaryIndex(rowScores, rowStrictThreshold, true);
+  if (bottom === -1) bottom = findBoundaryIndex(rowScores, 1, true);
+  if (bottom === -1) bottom = height - 1;
+
+  let left = findBoundaryIndex(colScores, colStrictThreshold);
+  if (left === -1) left = findBoundaryIndex(colScores, 1);
+  if (left === -1) left = 0;
+
+  let right = findBoundaryIndex(colScores, colStrictThreshold, true);
+  if (right === -1) right = findBoundaryIndex(colScores, 1, true);
+  if (right === -1) right = width - 1;
+
+  top = extendBoundary(rowScores, top, -1, rowFringeThreshold);
+  bottom = extendBoundary(rowScores, bottom, 1, rowFringeThreshold);
+  left = extendBoundary(colScores, left, -1, colFringeThreshold);
+  right = extendBoundary(colScores, right, 1, colFringeThreshold);
+
+  if (right < left) right = left;
+  if (bottom < top) bottom = top;
+
   return {
-    left,
-    top,
-    right,
-    bottom,
+    left: Math.max(0, Math.min(left, width - 1)),
+    top: Math.max(0, Math.min(top, height - 1)),
+    right: Math.max(0, Math.min(right, width - 1)),
+    bottom: Math.max(0, Math.min(bottom, height - 1)),
   };
+}
+
+function computeLumaFromValues(r: number, g: number, b: number, a: number): number {
+  const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  return luma * (a / 255);
+}
+
+function computeLumaAt(data: Uint8ClampedArray, idx: number): number {
+  return computeLumaFromValues(data[idx], data[idx + 1], data[idx + 2], data[idx + 3]);
+}
+
+function computeGradientMagnitude(
+  data: Uint8ClampedArray,
+  width: number,
+  height: number,
+  x: number,
+  y: number,
+  centerLuma: number
+): number {
+  const idx = (y * width + x) * 4;
+  const leftIdx = x > 0 ? idx - 4 : idx;
+  const rightIdx = x < width - 1 ? idx + 4 : idx;
+  const upIdx = y > 0 ? idx - width * 4 : idx;
+  const downIdx = y < height - 1 ? idx + width * 4 : idx;
+
+  const leftLuma = x > 0 ? computeLumaAt(data, leftIdx) : centerLuma;
+  const rightLuma = x < width - 1 ? computeLumaAt(data, rightIdx) : centerLuma;
+  const upLuma = y > 0 ? computeLumaAt(data, upIdx) : centerLuma;
+  const downLuma = y < height - 1 ? computeLumaAt(data, downIdx) : centerLuma;
+
+  const gradX = Math.abs(rightLuma - leftLuma);
+  const gradY = Math.abs(downLuma - upLuma);
+  return Math.max(gradX, gradY);
+}
+
+function findBoundaryIndex(
+  scores: number[],
+  threshold: number,
+  fromEnd = false
+): number {
+  if (!fromEnd) {
+    for (let i = 0; i < scores.length; i++) {
+      if (scores[i] >= threshold) return i;
+    }
+    return -1;
+  }
+
+  for (let i = scores.length - 1; i >= 0; i--) {
+    if (scores[i] >= threshold) return i;
+  }
+  return -1;
+}
+
+function extendBoundary(
+  scores: number[],
+  start: number,
+  step: -1 | 1,
+  threshold: number
+): number {
+  let current = start;
+  while (true) {
+    const next = current + step;
+    if (next < 0 || next >= scores.length) {
+      break;
+    }
+    if (scores[next] < threshold) {
+      break;
+    }
+    current = next;
+  }
+  return current;
 }
 
 /**
@@ -277,32 +357,6 @@ function detectBackgroundColorEnhanced(imageData: ImageData): { r: number; g: nu
 }
 
 /**
- * Detect background color from image corners
- */
-function detectBackgroundColor(imageData: ImageData): { r: number; g: number; b: number } {
-  const { data, width, height } = imageData;
-  const corners = [
-    0, // top-left
-    (width - 1) * 4, // top-right
-    (height - 1) * width * 4, // bottom-left
-    ((height - 1) * width + (width - 1)) * 4, // bottom-right
-  ];
-
-  let r = 0, g = 0, b = 0;
-  corners.forEach((idx) => {
-    r += data[idx];
-    g += data[idx + 1];
-    b += data[idx + 2];
-  });
-
-  return {
-    r: Math.round(r / 4),
-    g: Math.round(g / 4),
-    b: Math.round(b / 4),
-  };
-}
-
-/**
  * Detect horizontal separator lines (gaps between rows)
  */
 function detectHorizontalSeparators(
@@ -311,7 +365,7 @@ function detectHorizontalSeparators(
   sensitivity: number
 ): number[] {
   const { data, width } = imageData;
-  const bgColor = detectBackgroundColor(imageData);
+  const bgColor = detectBackgroundColorEnhanced(imageData);
   const threshold = Math.floor(255 * sensitivity);
   const separators: number[] = [];
 
@@ -356,7 +410,7 @@ function detectVerticalSeparators(
   sensitivity: number
 ): number[] {
   const { data, width } = imageData;
-  const bgColor = detectBackgroundColor(imageData);
+  const bgColor = detectBackgroundColorEnhanced(imageData);
   const threshold = Math.floor(255 * sensitivity);
   const separators: number[] = [];
 
@@ -446,8 +500,8 @@ function calculateGridFromSeparators(
   const cols = innerVSeps.length + 1;
 
   // Calculate cell dimensions
-  const contentWidth = bounds.right - bounds.left;
-  const contentHeight = bounds.bottom - bounds.top;
+  const contentWidth = bounds.right - bounds.left + 1;
+  const contentHeight = bounds.bottom - bounds.top + 1;
 
   // Estimate gap sizes
   let gapX = 0;
@@ -503,7 +557,7 @@ function calculateConfidence(
 
   // Bonus for regular spacing
   if (hSeps.length > 0) {
-    const expectedSpacing = (bounds.bottom - bounds.top) / (hSeps.length + 1);
+    const expectedSpacing = (bounds.bottom - bounds.top + 1) / (hSeps.length + 1);
     const variance = hSeps.reduce((sum, y, i) => {
       const expected = bounds.top + expectedSpacing * (i + 1);
       return sum + Math.abs(y - expected);
@@ -512,7 +566,7 @@ function calculateConfidence(
   }
 
   if (vSeps.length > 0) {
-    const expectedSpacing = (bounds.right - bounds.left) / (vSeps.length + 1);
+    const expectedSpacing = (bounds.right - bounds.left + 1) / (vSeps.length + 1);
     const variance = vSeps.reduce((sum, x, i) => {
       const expected = bounds.left + expectedSpacing * (i + 1);
       return sum + Math.abs(x - expected);
@@ -533,7 +587,7 @@ function identifyCells(
   sensitivity: number
 ): DetectedCell[] {
   const { data, width } = imageData;
-  const bgColor = detectBackgroundColor(imageData);
+  const bgColor = detectBackgroundColorEnhanced(imageData);
   const threshold = Math.floor(255 * sensitivity);
   const cells: DetectedCell[] = [];
 
