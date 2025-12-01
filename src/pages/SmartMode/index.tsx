@@ -21,33 +21,52 @@ import {
   EyeOutlined,
   EyeInvisibleOutlined,
   ZoomInOutlined,
+  ScissorOutlined,
 } from '@ant-design/icons';
 import ImageUploader from '../../components/ImageUploader';
 import { smartDetect } from '../../utils/smartDetector';
 import type { DetectionResult, DetectedCell } from '../../utils/smartDetector';
+import { extractElements } from '../../utils/elementExtractor';
+import type { DetectedElement } from '../../utils/elementExtractor';
 import { downloadAllAsZip } from '../../utils/downloadHelper';
 import type { SliceResult } from '../../types';
+
+interface ManualAdjustState {
+  offsetX: number;
+  offsetY: number;
+  cellWidth: number;
+  cellHeight: number;
+  rows: number;
+  cols: number;
+  gapX: number;
+  gapY: number;
+}
+
+const createManualAdjustState = (): ManualAdjustState => ({
+  offsetX: 0,
+  offsetY: 0,
+  cellWidth: 0,
+  cellHeight: 0,
+  rows: 0,
+  cols: 0,
+  gapX: 0,
+  gapY: 0,
+});
 
 export default function SmartModePage() {
   const [imageUrl, setImageUrl] = useState<string>('');
   const [isDetecting, setIsDetecting] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
+  const [isExtractingElements, setIsExtractingElements] = useState(false);
   const [detection, setDetection] = useState<DetectionResult | null>(null);
   const [slices, setSlices] = useState<SliceResult[]>([]);
   const [showEmpty, setShowEmpty] = useState(true);
   const [sensitivity, setSensitivity] = useState(0.1);
+  const [elementBoxes, setElementBoxes] = useState<DetectedElement[]>([]);
+  const [sliceMode, setSliceMode] = useState<'grid' | 'element' | null>(null);
 
   // Manual adjustments
-  const [manualAdjust, setManualAdjust] = useState({
-    offsetX: 0,
-    offsetY: 0,
-    cellWidth: 0,
-    cellHeight: 0,
-    rows: 0,
-    cols: 0,
-    gapX: 0,
-    gapY: 0,
-  });
+  const [manualAdjust, setManualAdjust] = useState<ManualAdjustState>(createManualAdjustState);
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -56,6 +75,9 @@ export default function SmartModePage() {
     setImageUrl(url);
     setDetection(null);
     setSlices([]);
+    setManualAdjust(createManualAdjustState());
+    setElementBoxes([]);
+    setSliceMode(null);
   };
 
   const handleDetect = async () => {
@@ -133,12 +155,78 @@ export default function SmartModePage() {
       }
 
       setSlices(results);
+      setSliceMode('grid');
+      setElementBoxes([]);
       message.success(`Sliced ${results.length} images`);
     } catch (error) {
       message.error('Slicing failed');
       console.error(error);
     } finally {
       setIsProcessing(false);
+    }
+  };
+
+  const handleExtractElements = async () => {
+    if (!imageUrl) return;
+
+    setIsExtractingElements(true);
+    try {
+      const result = await extractElements(imageUrl, { sensitivity });
+      if (result.elements.length === 0) {
+        setElementBoxes([]);
+        setSlices([]);
+        setSliceMode(null);
+        message.warning('No distinct elements detected');
+        return;
+      }
+
+      const img = await loadImage(imageUrl);
+      const extractedSlices: SliceResult[] = [];
+
+      for (let i = 0; i < result.elements.length; i++) {
+        const element = result.elements[i];
+        const canvas = document.createElement('canvas');
+        canvas.width = element.width;
+        canvas.height = element.height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) continue;
+
+        ctx.drawImage(
+          img,
+          element.x,
+          element.y,
+          element.width,
+          element.height,
+          0,
+          0,
+          element.width,
+          element.height
+        );
+
+        const blob = await new Promise<Blob>((resolve) => {
+          canvas.toBlob((b) => resolve(b!), 'image/png');
+        });
+
+        extractedSlices.push({
+          index: i,
+          row: 0,
+          col: i,
+          blob,
+          dataUrl: canvas.toDataURL('image/png'),
+          width: element.width,
+          height: element.height,
+        });
+      }
+
+      setSlices(extractedSlices);
+      setElementBoxes(result.elements);
+      setSliceMode('element');
+      message.success(`Extracted ${extractedSlices.length} elements`);
+    } catch (error) {
+      message.error('Element extraction failed');
+      console.error(error);
+    } finally {
+      setIsExtractingElements(false);
     }
   };
 
@@ -152,6 +240,9 @@ export default function SmartModePage() {
     setImageUrl('');
     setDetection(null);
     setSlices([]);
+    setManualAdjust(createManualAdjustState());
+    setElementBoxes([]);
+    setSliceMode(null);
   };
 
   const loadImage = (url: string): Promise<HTMLImageElement> => {
@@ -199,7 +290,10 @@ export default function SmartModePage() {
 
       ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
 
-      if (detection || manualAdjust.rows > 0) {
+      const showGridOverlay = detection || manualAdjust.rows > 0;
+      const showElementOverlay = sliceMode === 'element' && elementBoxes.length > 0;
+
+      if (showGridOverlay) {
         const cells = getAdjustedCells();
 
         // Draw detected bounds
@@ -251,9 +345,33 @@ export default function SmartModePage() {
           ctx.fillText(String(idx + 1), centerX, centerY);
         });
       }
+
+      if (showElementOverlay) {
+        ctx.setLineDash([6, 4]);
+        ctx.strokeStyle = 'rgba(147, 51, 234, 0.9)';
+        ctx.lineWidth = 2;
+        elementBoxes.forEach((element, idx) => {
+          const x = element.x * scale;
+          const y = element.y * scale;
+          const w = element.width * scale;
+          const h = element.height * scale;
+
+          ctx.fillStyle = 'rgba(147, 51, 234, 0.2)';
+          ctx.fillRect(x, y, w, h);
+
+          ctx.strokeRect(x, y, w, h);
+
+          ctx.fillStyle = 'rgba(88, 28, 135, 0.9)';
+          ctx.font = '10px sans-serif';
+          ctx.textAlign = 'right';
+          ctx.textBaseline = 'top';
+          ctx.fillText(`#${idx + 1}`, x + w, y);
+        });
+        ctx.setLineDash([]);
+      }
     };
     img.src = imageUrl;
-  }, [imageUrl, detection, manualAdjust, getAdjustedCells]);
+  }, [imageUrl, detection, manualAdjust, getAdjustedCells, elementBoxes, sliceMode]);
 
   const nonEmptyCount = detection
     ? getAdjustedCells().filter((c) => !c.isEmpty).length
@@ -312,6 +430,12 @@ export default function SmartModePage() {
                       <span className="w-3 h-0.5 bg-green-500 inline-block border-dashed"></span>
                       Detected bounds
                     </span>
+                    {elementBoxes.length > 0 && (
+                      <span className="flex items-center gap-1">
+                        <span className="w-3 h-3 bg-purple-500/20 border-2 border-purple-500 inline-block rounded"></span>
+                        Elements
+                      </span>
+                    )}
                   </div>
                 </div>
               </Card>
@@ -325,6 +449,11 @@ export default function SmartModePage() {
                   <Space className="text-gray-500 text-sm">
                     <ZoomInOutlined />
                     <span>Click to preview</span>
+                    {sliceMode && (
+                      <Tag color={sliceMode === 'element' ? 'purple' : 'blue'}>
+                        {sliceMode === 'element' ? 'Elements' : 'Grid'}
+                      </Tag>
+                    )}
                   </Space>
                 }
               >
@@ -404,6 +533,41 @@ export default function SmartModePage() {
                   {isDetecting ? 'Detecting...' : 'Auto Detect Grid'}
                 </Button>
               </div>
+            </Card>
+
+            <Card title="Element Extraction">
+              <Space direction="vertical" className="w-full">
+                <div className="text-xs text-gray-500">
+                  Uses the same sensitivity to find isolated shapes without grid assumptions.
+                </div>
+                <Button
+                  icon={<ScissorOutlined />}
+                  type="primary"
+                  ghost
+                  onClick={handleExtractElements}
+                  loading={isExtractingElements}
+                  disabled={!imageUrl}
+                  block
+                  size="large"
+                >
+                  {isExtractingElements ? 'Extracting...' : 'Extract Elements'}
+                </Button>
+                {elementBoxes.length > 0 && sliceMode === 'element' && (
+                  <Tag color="purple" className="text-center">
+                    Found {elementBoxes.length} elements
+                  </Tag>
+                )}
+                {sliceMode === 'element' && slices.length > 0 && (
+                  <Button
+                    icon={<DownloadOutlined />}
+                    onClick={handleDownload}
+                    block
+                    size="large"
+                  >
+                    Download Elements (ZIP)
+                  </Button>
+                )}
+              </Space>
             </Card>
 
             {/* Detection Result */}
@@ -570,7 +734,7 @@ export default function SmartModePage() {
                     Slice Image
                   </Button>
 
-                  {slices.length > 0 && (
+                  {slices.length > 0 && sliceMode === 'grid' && (
                     <Button
                       icon={<DownloadOutlined />}
                       onClick={handleDownload}
@@ -587,7 +751,10 @@ export default function SmartModePage() {
             {/* Upload new */}
             {imageUrl && (
               <Card size="small">
-                <ImageUploader onImageLoad={handleImageLoad} disabled={isDetecting || isProcessing} />
+                <ImageUploader
+                  onImageLoad={handleImageLoad}
+                  disabled={isDetecting || isProcessing || isExtractingElements}
+                />
               </Card>
             )}
           </div>

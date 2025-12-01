@@ -1,3 +1,5 @@
+import { computeGradientMagnitude, computeLuma, detectBackgroundColorEnhanced } from './imageAnalysis';
+
 /**
  * Smart Grid Detection Algorithm
  * Automatically detects grid boundaries in sprite sheets
@@ -141,7 +143,7 @@ function detectContentBounds(
         Math.pow(b - bgColor.b, 2)
       );
 
-      const centerLuma = computeLumaFromValues(r, g, b, a);
+      const centerLuma = computeLuma(r, g, b, a);
       const gradient = computeGradientMagnitude(data, width, height, x, y, centerLuma);
 
       const hasStrongColor = a >= strongAlphaThreshold && colorDiff > strongColorThreshold;
@@ -202,39 +204,6 @@ function detectContentBounds(
   };
 }
 
-function computeLumaFromValues(r: number, g: number, b: number, a: number): number {
-  const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-  return luma * (a / 255);
-}
-
-function computeLumaAt(data: Uint8ClampedArray, idx: number): number {
-  return computeLumaFromValues(data[idx], data[idx + 1], data[idx + 2], data[idx + 3]);
-}
-
-function computeGradientMagnitude(
-  data: Uint8ClampedArray,
-  width: number,
-  height: number,
-  x: number,
-  y: number,
-  centerLuma: number
-): number {
-  const idx = (y * width + x) * 4;
-  const leftIdx = x > 0 ? idx - 4 : idx;
-  const rightIdx = x < width - 1 ? idx + 4 : idx;
-  const upIdx = y > 0 ? idx - width * 4 : idx;
-  const downIdx = y < height - 1 ? idx + width * 4 : idx;
-
-  const leftLuma = x > 0 ? computeLumaAt(data, leftIdx) : centerLuma;
-  const rightLuma = x < width - 1 ? computeLumaAt(data, rightIdx) : centerLuma;
-  const upLuma = y > 0 ? computeLumaAt(data, upIdx) : centerLuma;
-  const downLuma = y < height - 1 ? computeLumaAt(data, downIdx) : centerLuma;
-
-  const gradX = Math.abs(rightLuma - leftLuma);
-  const gradY = Math.abs(downLuma - upLuma);
-  return Math.max(gradX, gradY);
-}
-
 function findBoundaryIndex(
   scores: number[],
   threshold: number,
@@ -271,89 +240,6 @@ function extendBoundary(
     current = next;
   }
   return current;
-}
-
-/**
- * Enhanced background color detection using edge sampling
- */
-function detectBackgroundColorEnhanced(imageData: ImageData): { r: number; g: number; b: number } {
-  const { data, width, height } = imageData;
-  const samples: { r: number; g: number; b: number; a: number }[] = [];
-
-  // Sample from all four edges, not just corners
-  const samplePoints: [number, number][] = [];
-
-  // Top edge samples
-  for (let x = 0; x < width; x += Math.max(1, Math.floor(width / 10))) {
-    samplePoints.push([x, 0]);
-  }
-  // Bottom edge samples
-  for (let x = 0; x < width; x += Math.max(1, Math.floor(width / 10))) {
-    samplePoints.push([x, height - 1]);
-  }
-  // Left edge samples
-  for (let y = 0; y < height; y += Math.max(1, Math.floor(height / 10))) {
-    samplePoints.push([0, y]);
-  }
-  // Right edge samples
-  for (let y = 0; y < height; y += Math.max(1, Math.floor(height / 10))) {
-    samplePoints.push([width - 1, y]);
-  }
-
-  for (const [x, y] of samplePoints) {
-    const idx = (y * width + x) * 4;
-    samples.push({
-      r: data[idx],
-      g: data[idx + 1],
-      b: data[idx + 2],
-      a: data[idx + 3],
-    });
-  }
-
-  // Find the most common color (mode) for better background detection
-  // Group similar colors together
-  const colorGroups: Map<string, { r: number; g: number; b: number; count: number }> = new Map();
-  const tolerance = 30;
-
-  for (const sample of samples) {
-    // Skip transparent pixels
-    if (sample.a < 128) continue;
-
-    let foundGroup = false;
-    for (const [, group] of colorGroups) {
-      if (
-        Math.abs(sample.r - group.r) < tolerance &&
-        Math.abs(sample.g - group.g) < tolerance &&
-        Math.abs(sample.b - group.b) < tolerance
-      ) {
-        // Update group average
-        group.r = Math.round((group.r * group.count + sample.r) / (group.count + 1));
-        group.g = Math.round((group.g * group.count + sample.g) / (group.count + 1));
-        group.b = Math.round((group.b * group.count + sample.b) / (group.count + 1));
-        group.count++;
-        foundGroup = true;
-        break;
-      }
-    }
-
-    if (!foundGroup) {
-      const key = `${sample.r}-${sample.g}-${sample.b}`;
-      colorGroups.set(key, { r: sample.r, g: sample.g, b: sample.b, count: 1 });
-    }
-  }
-
-  // Return the most common color group
-  let maxCount = 0;
-  let bgColor = { r: 255, g: 255, b: 255 }; // Default to white
-
-  for (const [, group] of colorGroups) {
-    if (group.count > maxCount) {
-      maxCount = group.count;
-      bgColor = { r: group.r, g: group.g, b: group.b };
-    }
-  }
-
-  return bgColor;
 }
 
 /**
