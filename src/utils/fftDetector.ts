@@ -1,7 +1,10 @@
 /**
- * FFT-based Grid Detection Algorithm (Improved)
- * Uses autocorrelation and projection histogram to detect periodic grid patterns
+ * FFT-based Grid Detection Algorithm (v3)
+ * Uses Cooley-Tukey FFT, autocorrelation, phase analysis, and harmonic detection
+ * for robust periodic grid pattern detection
  */
+
+import { detectBackgroundColorEnhanced, computeLuma, computeGradientMagnitude } from './imageAnalysis';
 
 export interface FFTDetectionResult {
   grid: {
@@ -12,6 +15,8 @@ export interface FFTDetectionResult {
     cellWidth: number;
     cellHeight: number;
     confidence: number;
+    gapX: number;
+    gapY: number;
   };
   analysis: {
     rowPeriod: number;
@@ -22,6 +27,11 @@ export interface FFTDetectionResult {
     colSpectrum: number[];
     rowProjection: number[];
     colProjection: number[];
+    rowAutocorrelation: number[];
+    colAutocorrelation: number[];
+    hSeparators: number[];
+    vSeparators: number[];
+    harmonics: { row: number[]; col: number[] };
   };
 }
 
@@ -29,16 +39,26 @@ export interface FFTOptions {
   minCellSize?: number;
   maxCells?: number;
   sensitivity?: number;
+  useAutocorrelation?: boolean;
+  usePhaseAnalysis?: boolean;
+  useHarmonicDetection?: boolean;
 }
 
 /**
- * Detect grid using autocorrelation on row/column projections
+ * Detect grid using FFT analysis on projection histograms
  */
 export async function detectGridWithFFT(
   imageUrl: string,
   options: FFTOptions = {}
 ): Promise<FFTDetectionResult> {
-  const { minCellSize = 16, maxCells = 20, sensitivity = 0.1 } = options;
+  const {
+    minCellSize = 16,
+    maxCells = 20,
+    sensitivity = 0.1,
+    useAutocorrelation = true,
+    usePhaseAnalysis = true,
+    useHarmonicDetection = true,
+  } = options;
 
   // Load image
   const img = await loadImage(imageUrl);
@@ -49,81 +69,146 @@ export async function detectGridWithFFT(
   ctx.drawImage(img, 0, 0);
 
   const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-  const { width, height, data } = imageData;
+  const { width, height } = imageData;
 
-  // Step 1: Detect background color
-  const bgColor = detectBackgroundColor(data, width, height);
+  // Step 1: Detect background color using enhanced method
+  const bgColor = detectBackgroundColorEnhanced(imageData);
 
-  // Step 2: Compute "emptiness" projections (how empty each row/col is)
-  const rowProjection = computeEmptinessProjection(data, width, height, bgColor, sensitivity, 'row');
-  const colProjection = computeEmptinessProjection(data, width, height, bgColor, sensitivity, 'col');
+  // Step 2: Detect content bounds
+  const bounds = detectContentBounds(imageData, bgColor, sensitivity);
 
-  // Step 3: Find separator lines (peaks in emptiness)
-  const rowSeparators = findSeparators(rowProjection, minCellSize, height);
-  const colSeparators = findSeparators(colProjection, minCellSize, width);
+  // Step 3: Detect separator lines
+  const hSeparators = detectHorizontalSeparators(imageData, bounds, bgColor, sensitivity);
+  const vSeparators = detectVerticalSeparators(imageData, bounds, bgColor, sensitivity);
 
-  // Step 4: Compute autocorrelation to find period
-  const rowAutocorr = computeAutocorrelation(rowProjection);
-  const colAutocorr = computeAutocorrelation(colProjection);
+  // Step 4: Compute projections for visualization and FFT analysis
+  const rowProjection = computeContentProjection(imageData, bgColor, sensitivity, 'row');
+  const colProjection = computeContentProjection(imageData, bgColor, sensitivity, 'col');
 
-  // Step 5: Find dominant period from autocorrelation
-  const rowPeriodResult = findPeriodFromAutocorrelation(rowAutocorr, minCellSize, Math.floor(height / 2));
-  const colPeriodResult = findPeriodFromAutocorrelation(colAutocorr, minCellSize, Math.floor(width / 2));
+  // Step 5: Compute FFT using Cooley-Tukey algorithm
+  const rowFFTResult = computeFFT(rowProjection);
+  const colFFTResult = computeFFT(colProjection);
+  const rowSpectrum = rowFFTResult.magnitude;
+  const colSpectrum = colFFTResult.magnitude;
 
-  // Step 6: Calculate grid from separators or period
-  let rows: number, cols: number, offsetX: number, offsetY: number, cellWidth: number, cellHeight: number;
+  // Step 6: Compute autocorrelation for robust period detection
+  let rowAutocorrelation: number[] = [];
+  let colAutocorrelation: number[] = [];
+  if (useAutocorrelation) {
+    rowAutocorrelation = computeAutocorrelation(rowProjection);
+    colAutocorrelation = computeAutocorrelation(colProjection);
+  }
 
-  if (rowSeparators.length >= 2 && colSeparators.length >= 2) {
-    // Use detected separators
-    rows = rowSeparators.length - 1;
-    cols = colSeparators.length - 1;
-    offsetX = colSeparators[0];
-    offsetY = rowSeparators[0];
+  // Step 7: Find periods using multiple methods
+  const rowPeriodFromFFT = findPeriodFromSpectrum(rowSpectrum, minCellSize, Math.floor(height / 2));
+  const colPeriodFromFFT = findPeriodFromSpectrum(colSpectrum, minCellSize, Math.floor(width / 2));
 
-    // Calculate average cell size from separators
-    const rowGaps = [];
-    for (let i = 1; i < rowSeparators.length; i++) {
-      rowGaps.push(rowSeparators[i] - rowSeparators[i - 1]);
+  let rowPeriodFromAC = { period: 0, confidence: 0 };
+  let colPeriodFromAC = { period: 0, confidence: 0 };
+  if (useAutocorrelation) {
+    rowPeriodFromAC = findPeriodFromAutocorrelation(rowAutocorrelation, minCellSize, Math.floor(height / 2));
+    colPeriodFromAC = findPeriodFromAutocorrelation(colAutocorrelation, minCellSize, Math.floor(width / 2));
+  }
+
+  // Step 8: Detect harmonics for better frequency estimation
+  let rowHarmonics: number[] = [];
+  let colHarmonics: number[] = [];
+  if (useHarmonicDetection) {
+    rowHarmonics = detectHarmonics(rowSpectrum, minCellSize);
+    colHarmonics = detectHarmonics(colSpectrum, minCellSize);
+  }
+
+  // Step 9: Fuse period estimations
+  const rowPeriodResult = fusePeriodEstimations(
+    rowPeriodFromFFT,
+    rowPeriodFromAC,
+    rowHarmonics,
+    height
+  );
+  const colPeriodResult = fusePeriodEstimations(
+    colPeriodFromFFT,
+    colPeriodFromAC,
+    colHarmonics,
+    width
+  );
+
+  // Step 10: Use phase information to determine offset
+  let rowPhase = 0;
+  let colPhase = 0;
+  if (usePhaseAnalysis && rowPeriodResult.period > 0) {
+    rowPhase = computePhaseOffset(rowFFTResult, rowPeriodResult.period, height);
+  }
+  if (usePhaseAnalysis && colPeriodResult.period > 0) {
+    colPhase = computePhaseOffset(colFFTResult, colPeriodResult.period, width);
+  }
+
+  // Filter separators to only inner ones
+  const innerHSeps = hSeparators.filter(
+    (y) => y > bounds.top + minCellSize && y < bounds.bottom - minCellSize
+  );
+  const innerVSeps = vSeparators.filter(
+    (x) => x > bounds.left + minCellSize && x < bounds.right - minCellSize
+  );
+
+  // Step 11: Calculate grid parameters
+  let rows: number, cols: number, offsetX: number, offsetY: number;
+  let cellWidth: number, cellHeight: number;
+  let gapX = 0, gapY = 0;
+
+  if (innerHSeps.length >= 1 || innerVSeps.length >= 1) {
+    // Use separator-based detection
+    rows = innerHSeps.length + 1;
+    cols = innerVSeps.length + 1;
+    offsetX = bounds.left;
+    offsetY = bounds.top;
+
+    // Calculate average gaps from separators
+    if (innerHSeps.length >= 2) {
+      gapY = estimateGapFromSeparators(innerHSeps, rowProjection);
     }
-    const colGaps = [];
-    for (let i = 1; i < colSeparators.length; i++) {
-      colGaps.push(colSeparators[i] - colSeparators[i - 1]);
+    if (innerVSeps.length >= 2) {
+      gapX = estimateGapFromSeparators(innerVSeps, colProjection);
     }
 
-    cellHeight = Math.round(rowGaps.reduce((a, b) => a + b, 0) / rowGaps.length);
-    cellWidth = Math.round(colGaps.reduce((a, b) => a + b, 0) / colGaps.length);
+    const contentWidth = bounds.right - bounds.left + 1;
+    const contentHeight = bounds.bottom - bounds.top + 1;
+
+    cellWidth = Math.floor((contentWidth - gapX * (cols - 1)) / cols);
+    cellHeight = Math.floor((contentHeight - gapY * (rows - 1)) / rows);
   } else {
-    // Fall back to period-based calculation
+    // Use FFT period-based detection
     const period_row = rowPeriodResult.period || Math.floor(height / 2);
     const period_col = colPeriodResult.period || Math.floor(width / 2);
 
-    rows = Math.max(1, Math.min(maxCells, Math.round(height / period_row)));
-    cols = Math.max(1, Math.min(maxCells, Math.round(width / period_col)));
+    rows = Math.max(1, Math.min(maxCells, Math.round((bounds.bottom - bounds.top) / period_row)));
+    cols = Math.max(1, Math.min(maxCells, Math.round((bounds.right - bounds.left) / period_col)));
 
-    cellHeight = Math.floor(height / rows);
-    cellWidth = Math.floor(width / cols);
+    // Use phase-based offset or fall back to bounds
+    offsetX = usePhaseAnalysis && colPhase > 0 ? Math.round(colPhase) : bounds.left;
+    offsetY = usePhaseAnalysis && rowPhase > 0 ? Math.round(rowPhase) : bounds.top;
 
-    // Find offset by looking for first content
-    offsetY = findFirstContent(rowProjection, 0.5);
-    offsetX = findFirstContent(colProjection, 0.5);
+    // Ensure offset is within bounds
+    offsetX = Math.max(bounds.left, Math.min(offsetX, bounds.left + period_col / 2));
+    offsetY = Math.max(bounds.top, Math.min(offsetY, bounds.top + period_row / 2));
+
+    cellHeight = Math.floor((bounds.bottom - bounds.top + 1) / rows);
+    cellWidth = Math.floor((bounds.right - bounds.left + 1) / cols);
   }
 
   // Clamp values
   rows = Math.max(1, Math.min(maxCells, rows));
   cols = Math.max(1, Math.min(maxCells, cols));
-  offsetX = Math.max(0, Math.min(width - cols * minCellSize, offsetX));
-  offsetY = Math.max(0, Math.min(height - rows * minCellSize, offsetY));
 
-  // Recalculate cell size if needed
-  if (cellWidth < minCellSize) {
-    cellWidth = Math.floor((width - offsetX) / cols);
-  }
-  if (cellHeight < minCellSize) {
-    cellHeight = Math.floor((height - offsetY) / rows);
-  }
-
-  // Calculate confidence
-  const confidence = Math.min(1, (rowPeriodResult.confidence + colPeriodResult.confidence) / 2);
+  // Calculate comprehensive confidence
+  const separatorConfidence = (innerHSeps.length > 0 || innerVSeps.length > 0) ? 0.8 : 0.3;
+  const fftConfidence = (rowPeriodResult.confidence + colPeriodResult.confidence) / 2;
+  const acConfidence = useAutocorrelation
+    ? (rowPeriodFromAC.confidence + colPeriodFromAC.confidence) / 2 * 0.2
+    : 0;
+  const harmonicBoost = useHarmonicDetection && (rowHarmonics.length > 1 || colHarmonics.length > 1)
+    ? 0.1
+    : 0;
+  const confidence = Math.min(1, Math.max(separatorConfidence, fftConfidence + acConfidence + harmonicBoost));
 
   return {
     grid: {
@@ -134,16 +219,23 @@ export async function detectGridWithFFT(
       cellWidth,
       cellHeight,
       confidence,
+      gapX,
+      gapY,
     },
     analysis: {
       rowPeriod: rowPeriodResult.period,
       colPeriod: colPeriodResult.period,
-      rowPhase: offsetY,
-      colPhase: offsetX,
-      rowSpectrum: rowAutocorr,
-      colSpectrum: colAutocorr,
+      rowPhase,
+      colPhase,
+      rowSpectrum,
+      colSpectrum,
       rowProjection,
       colProjection,
+      rowAutocorrelation,
+      colAutocorrelation,
+      hSeparators: innerHSeps,
+      vSeparators: innerVSeps,
+      harmonics: { row: rowHarmonics, col: colHarmonics },
     },
   };
 }
@@ -159,83 +251,210 @@ function loadImage(url: string): Promise<HTMLImageElement> {
 }
 
 /**
- * Detect background color from image corners
+ * Detect content bounds using gradient and color analysis
  */
-function detectBackgroundColor(
-  data: Uint8ClampedArray,
-  width: number,
-  height: number
-): { r: number; g: number; b: number; a: number } {
-  const samples: Array<{ r: number; g: number; b: number; a: number }> = [];
+function detectContentBounds(
+  imageData: ImageData,
+  bgColor: { r: number; g: number; b: number },
+  sensitivity: number
+): { left: number; top: number; right: number; bottom: number } {
+  const { data, width, height } = imageData;
 
-  // Sample corners and edges
-  const sampleSize = 5;
-  const positions = [
-    // Corners
-    ...getCornerPositions(0, 0, sampleSize),
-    ...getCornerPositions(width - sampleSize, 0, sampleSize),
-    ...getCornerPositions(0, height - sampleSize, sampleSize),
-    ...getCornerPositions(width - sampleSize, height - sampleSize, sampleSize),
-  ];
+  const strongAlphaThreshold = Math.max(15, Math.floor(255 * sensitivity * 0.4));
+  const weakAlphaThreshold = Math.max(8, Math.floor(strongAlphaThreshold * 0.6));
+  const baseColorThreshold = Math.floor(255 * sensitivity);
+  const strongColorThreshold = Math.max(25, Math.floor(baseColorThreshold * 1.5));
+  const looseColorThreshold = Math.max(6, Math.floor(baseColorThreshold * 0.7));
+  const gradientThreshold = Math.max(12, Math.floor(255 * Math.min(0.4 + sensitivity, 0.9)));
 
-  for (const [x, y] of positions) {
-    if (x >= 0 && x < width && y >= 0 && y < height) {
+  const rowScores = new Array<number>(height).fill(0);
+  const colScores = new Array<number>(width).fill(0);
+
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
       const idx = (y * width + x) * 4;
-      samples.push({
-        r: data[idx],
-        g: data[idx + 1],
-        b: data[idx + 2],
-        a: data[idx + 3],
-      });
+      const r = data[idx];
+      const g = data[idx + 1];
+      const b = data[idx + 2];
+      const a = data[idx + 3];
+
+      if (a < weakAlphaThreshold) continue;
+
+      const colorDiff = Math.sqrt(
+        Math.pow(r - bgColor.r, 2) +
+        Math.pow(g - bgColor.g, 2) +
+        Math.pow(b - bgColor.b, 2)
+      );
+
+      const centerLuma = computeLuma(r, g, b, a);
+      const gradient = computeGradientMagnitude(data, width, height, x, y, centerLuma);
+
+      const hasStrongColor = a >= strongAlphaThreshold && colorDiff > strongColorThreshold;
+      const hasStrongGradient = gradient > gradientThreshold;
+      const hasEdgeSignal = colorDiff > looseColorThreshold && gradient > gradientThreshold * 0.5;
+
+      if (hasStrongColor || hasStrongGradient || hasEdgeSignal) {
+        rowScores[y]++;
+        colScores[x]++;
+      }
     }
   }
 
-  // Return mode (most common color) or average
-  const avg = samples.reduce(
-    (acc, s) => ({ r: acc.r + s.r, g: acc.g + s.g, b: acc.b + s.b, a: acc.a + s.a }),
-    { r: 0, g: 0, b: 0, a: 0 }
-  );
+  const rowThreshold = Math.max(1, Math.floor(width * 0.01));
+  const colThreshold = Math.max(1, Math.floor(height * 0.01));
 
-  const len = samples.length || 1;
-  return {
-    r: Math.round(avg.r / len),
-    g: Math.round(avg.g / len),
-    b: Math.round(avg.b / len),
-    a: Math.round(avg.a / len),
-  };
-}
+  let top = 0, bottom = height - 1, left = 0, right = width - 1;
 
-function getCornerPositions(startX: number, startY: number, size: number): [number, number][] {
-  const positions: [number, number][] = [];
-  for (let y = startY; y < startY + size; y++) {
-    for (let x = startX; x < startX + size; x++) {
-      positions.push([x, y]);
-    }
+  for (let i = 0; i < height; i++) {
+    if (rowScores[i] >= rowThreshold) { top = i; break; }
   }
-  return positions;
+  for (let i = height - 1; i >= 0; i--) {
+    if (rowScores[i] >= rowThreshold) { bottom = i; break; }
+  }
+  for (let i = 0; i < width; i++) {
+    if (colScores[i] >= colThreshold) { left = i; break; }
+  }
+  for (let i = width - 1; i >= 0; i--) {
+    if (colScores[i] >= colThreshold) { right = i; break; }
+  }
+
+  return { left, top, right, bottom };
 }
 
 /**
- * Compute emptiness projection - how "empty" (background-like) each row/col is
- * Returns values 0-1, where 1 = completely empty (background)
+ * Detect horizontal separators (empty rows)
  */
-function computeEmptinessProjection(
-  data: Uint8ClampedArray,
-  width: number,
-  height: number,
-  bgColor: { r: number; g: number; b: number; a: number },
+function detectHorizontalSeparators(
+  imageData: ImageData,
+  bounds: { left: number; top: number; right: number; bottom: number },
+  bgColor: { r: number; g: number; b: number },
+  sensitivity: number
+): number[] {
+  const { data, width } = imageData;
+  const threshold = Math.floor(255 * sensitivity);
+  const separators: number[] = [];
+
+  for (let y = bounds.top; y <= bounds.bottom; y++) {
+    let isEmptyRow = true;
+
+    for (let x = bounds.left; x <= bounds.right; x++) {
+      const idx = (y * width + x) * 4;
+      const r = data[idx];
+      const g = data[idx + 1];
+      const b = data[idx + 2];
+      const a = data[idx + 3];
+
+      const isBg =
+        a < threshold ||
+        (Math.abs(r - bgColor.r) < threshold &&
+          Math.abs(g - bgColor.g) < threshold &&
+          Math.abs(b - bgColor.b) < threshold);
+
+      if (!isBg) {
+        isEmptyRow = false;
+        break;
+      }
+    }
+
+    if (isEmptyRow) {
+      separators.push(y);
+    }
+  }
+
+  return mergeSeparators(separators);
+}
+
+/**
+ * Detect vertical separators (empty columns)
+ */
+function detectVerticalSeparators(
+  imageData: ImageData,
+  bounds: { left: number; top: number; right: number; bottom: number },
+  bgColor: { r: number; g: number; b: number },
+  sensitivity: number
+): number[] {
+  const { data, width } = imageData;
+  const threshold = Math.floor(255 * sensitivity);
+  const separators: number[] = [];
+
+  for (let x = bounds.left; x <= bounds.right; x++) {
+    let isEmptyCol = true;
+
+    for (let y = bounds.top; y <= bounds.bottom; y++) {
+      const idx = (y * width + x) * 4;
+      const r = data[idx];
+      const g = data[idx + 1];
+      const b = data[idx + 2];
+      const a = data[idx + 3];
+
+      const isBg =
+        a < threshold ||
+        (Math.abs(r - bgColor.r) < threshold &&
+          Math.abs(g - bgColor.g) < threshold &&
+          Math.abs(b - bgColor.b) < threshold);
+
+      if (!isBg) {
+        isEmptyCol = false;
+        break;
+      }
+    }
+
+    if (isEmptyCol) {
+      separators.push(x);
+    }
+  }
+
+  return mergeSeparators(separators);
+}
+
+/**
+ * Merge consecutive separator positions into center points
+ */
+function mergeSeparators(separators: number[]): number[] {
+  if (separators.length === 0) return [];
+
+  const merged: number[] = [];
+  let start = separators[0];
+  let end = separators[0];
+
+  for (let i = 1; i < separators.length; i++) {
+    if (separators[i] === end + 1) {
+      end = separators[i];
+    } else {
+      if (end - start >= 1) {
+        merged.push(Math.floor((start + end) / 2));
+      }
+      start = separators[i];
+      end = separators[i];
+    }
+  }
+
+  if (end - start >= 1) {
+    merged.push(Math.floor((start + end) / 2));
+  }
+
+  return merged;
+}
+
+/**
+ * Compute content projection for FFT analysis
+ * Returns non-background pixel ratio for each row/col
+ */
+function computeContentProjection(
+  imageData: ImageData,
+  bgColor: { r: number; g: number; b: number },
   sensitivity: number,
   direction: 'row' | 'col'
 ): number[] {
-  const threshold = 30 + (1 - sensitivity) * 50; // Color distance threshold
-  const alphaThreshold = 30;
+  const { data, width, height } = imageData;
+  const threshold = Math.floor(255 * sensitivity);
 
   const size = direction === 'row' ? height : width;
   const innerSize = direction === 'row' ? width : height;
   const projection = new Array(size).fill(0);
 
   for (let i = 0; i < size; i++) {
-    let emptyCount = 0;
+    let contentCount = 0;
 
     for (let j = 0; j < innerSize; j++) {
       const x = direction === 'row' ? j : i;
@@ -247,134 +466,181 @@ function computeEmptinessProjection(
       const b = data[idx + 2];
       const a = data[idx + 3];
 
-      // Check if pixel is background-like
-      const colorDist = Math.sqrt(
-        Math.pow(r - bgColor.r, 2) +
-        Math.pow(g - bgColor.g, 2) +
-        Math.pow(b - bgColor.b, 2)
-      );
+      const isBg =
+        a < threshold ||
+        (Math.abs(r - bgColor.r) < threshold &&
+          Math.abs(g - bgColor.g) < threshold &&
+          Math.abs(b - bgColor.b) < threshold);
 
-      const isTransparent = a < alphaThreshold;
-      const isBackgroundColor = colorDist < threshold;
-
-      if (isTransparent || isBackgroundColor) {
-        emptyCount++;
+      if (!isBg) {
+        contentCount++;
       }
     }
 
-    projection[i] = emptyCount / innerSize;
+    projection[i] = contentCount / innerSize;
   }
 
   return projection;
 }
 
 /**
- * Find separator lines (rows/cols that are mostly empty)
+ * FFT result with both magnitude and phase information
  */
-function findSeparators(projection: number[], minCellSize: number, totalSize: number): number[] {
-  const separators: number[] = [];
-  const threshold = 0.7; // At least 70% empty to be a separator
-
-  // Smooth the projection
-  const smoothed = smoothArray(projection, 3);
-
-  // Find runs of high emptiness
-  let inSeparator = false;
-  let sepStart = 0;
-
-  for (let i = 0; i < smoothed.length; i++) {
-    if (smoothed[i] >= threshold) {
-      if (!inSeparator) {
-        inSeparator = true;
-        sepStart = i;
-      }
-    } else {
-      if (inSeparator) {
-        // End of separator - take middle position
-        const sepMiddle = Math.floor((sepStart + i) / 2);
-
-        // Check minimum distance from last separator
-        if (separators.length === 0 || sepMiddle - separators[separators.length - 1] >= minCellSize) {
-          separators.push(sepMiddle);
-        }
-        inSeparator = false;
-      }
-    }
-  }
-
-  // Handle end separator
-  if (inSeparator) {
-    const sepMiddle = Math.floor((sepStart + smoothed.length) / 2);
-    if (separators.length === 0 || sepMiddle - separators[separators.length - 1] >= minCellSize) {
-      separators.push(sepMiddle);
-    }
-  }
-
-  // If no separators found, add boundaries
-  if (separators.length === 0) {
-    separators.push(0, totalSize);
-  } else {
-    // Ensure we have start and end
-    if (separators[0] > minCellSize) {
-      separators.unshift(0);
-    }
-    if (totalSize - separators[separators.length - 1] > minCellSize) {
-      separators.push(totalSize);
-    }
-  }
-
-  return separators;
+interface FFTResult {
+  magnitude: number[];
+  phase: number[];
+  real: number[];
+  imag: number[];
 }
 
 /**
- * Smooth array with moving average
+ * Compute FFT using Cooley-Tukey radix-2 algorithm
+ * Pads input to next power of 2 for efficiency
  */
-function smoothArray(arr: number[], windowSize: number): number[] {
-  const result = new Array(arr.length);
-  const halfWindow = Math.floor(windowSize / 2);
+function computeFFT(signal: number[]): FFTResult {
+  const N = signal.length;
 
-  for (let i = 0; i < arr.length; i++) {
-    let sum = 0;
-    let count = 0;
+  // Pad to next power of 2
+  const paddedLength = nextPowerOf2(N);
+  const padded = new Array(paddedLength).fill(0);
 
-    for (let j = Math.max(0, i - halfWindow); j <= Math.min(arr.length - 1, i + halfWindow); j++) {
-      sum += arr[j];
-      count++;
-    }
-
-    result[i] = sum / count;
+  // Remove DC component (mean) and copy to padded array
+  const mean = signal.reduce((a, b) => a + b, 0) / N;
+  for (let i = 0; i < N; i++) {
+    padded[i] = signal[i] - mean;
   }
 
-  return result;
+  // Apply Hann window to reduce spectral leakage
+  for (let i = 0; i < N; i++) {
+    const window = 0.5 * (1 - Math.cos((2 * Math.PI * i) / (N - 1)));
+    padded[i] *= window;
+  }
+
+  // Perform FFT
+  const real = [...padded];
+  const imag = new Array(paddedLength).fill(0);
+  cooleyTukeyFFT(real, imag);
+
+  // Compute magnitude and phase for positive frequencies
+  const maxFreq = Math.floor(paddedLength / 2);
+  const magnitude = new Array(maxFreq).fill(0);
+  const phase = new Array(maxFreq).fill(0);
+
+  for (let k = 0; k < maxFreq; k++) {
+    magnitude[k] = Math.sqrt(real[k] * real[k] + imag[k] * imag[k]) / paddedLength;
+    phase[k] = Math.atan2(imag[k], real[k]);
+  }
+
+  return { magnitude, phase, real, imag };
 }
 
 /**
- * Compute autocorrelation to find periodicity
+ * Cooley-Tukey in-place FFT algorithm
+ */
+function cooleyTukeyFFT(real: number[], imag: number[]): void {
+  const N = real.length;
+  if (N <= 1) return;
+
+  // Bit-reversal permutation
+  let j = 0;
+  for (let i = 0; i < N - 1; i++) {
+    if (i < j) {
+      [real[i], real[j]] = [real[j], real[i]];
+      [imag[i], imag[j]] = [imag[j], imag[i]];
+    }
+    let k = N >> 1;
+    while (k <= j) {
+      j -= k;
+      k >>= 1;
+    }
+    j += k;
+  }
+
+  // Cooley-Tukey iterative FFT
+  for (let len = 2; len <= N; len <<= 1) {
+    const halfLen = len >> 1;
+    const angle = -2 * Math.PI / len;
+    const wReal = Math.cos(angle);
+    const wImag = Math.sin(angle);
+
+    for (let i = 0; i < N; i += len) {
+      let curReal = 1;
+      let curImag = 0;
+
+      for (let k = 0; k < halfLen; k++) {
+        const evenIdx = i + k;
+        const oddIdx = i + k + halfLen;
+
+        const tReal = curReal * real[oddIdx] - curImag * imag[oddIdx];
+        const tImag = curReal * imag[oddIdx] + curImag * real[oddIdx];
+
+        real[oddIdx] = real[evenIdx] - tReal;
+        imag[oddIdx] = imag[evenIdx] - tImag;
+        real[evenIdx] = real[evenIdx] + tReal;
+        imag[evenIdx] = imag[evenIdx] + tImag;
+
+        const nextReal = curReal * wReal - curImag * wImag;
+        const nextImag = curReal * wImag + curImag * wReal;
+        curReal = nextReal;
+        curImag = nextImag;
+      }
+    }
+  }
+}
+
+/**
+ * Get next power of 2 >= n
+ */
+function nextPowerOf2(n: number): number {
+  let p = 1;
+  while (p < n) p <<= 1;
+  return p;
+}
+
+/**
+ * Compute autocorrelation using FFT (Wiener-Khinchin theorem)
+ * Autocorrelation is more robust for period detection than raw FFT
  */
 function computeAutocorrelation(signal: number[]): number[] {
   const N = signal.length;
-  const maxLag = Math.floor(N / 2);
-  const autocorr = new Array(maxLag).fill(0);
+  const paddedLength = nextPowerOf2(N * 2);
 
   // Remove mean
   const mean = signal.reduce((a, b) => a + b, 0) / N;
   const centered = signal.map(v => v - mean);
 
-  // Compute autocorrelation for different lags
-  for (let lag = 0; lag < maxLag; lag++) {
-    let sum = 0;
-    for (let i = 0; i < N - lag; i++) {
-      sum += centered[i] * centered[i + lag];
-    }
-    autocorr[lag] = sum / (N - lag);
+  // Zero-pad
+  const padded = new Array(paddedLength).fill(0);
+  for (let i = 0; i < N; i++) {
+    padded[i] = centered[i];
   }
 
-  // Normalize
-  const maxVal = Math.max(...autocorr.map(Math.abs));
-  if (maxVal > 0) {
-    for (let i = 0; i < autocorr.length; i++) {
-      autocorr[i] /= maxVal;
-    }
+  // FFT
+  const real = [...padded];
+  const imag = new Array(paddedLength).fill(0);
+  cooleyTukeyFFT(real, imag);
+
+  // Power spectral density: |X(f)|^2
+  for (let i = 0; i < paddedLength; i++) {
+    real[i] = real[i] * real[i] + imag[i] * imag[i];
+    imag[i] = 0;
+  }
+
+  // Inverse FFT (same algorithm, conjugate input/output)
+  for (let i = 0; i < paddedLength; i++) {
+    imag[i] = -imag[i];
+  }
+  cooleyTukeyFFT(real, imag);
+  for (let i = 0; i < paddedLength; i++) {
+    real[i] /= paddedLength;
+    imag[i] = -imag[i] / paddedLength;
+  }
+
+  // Normalize and return first half (positive lags only)
+  const autocorr = new Array(N).fill(0);
+  const norm = real[0] || 1;
+  for (let i = 0; i < N; i++) {
+    autocorr[i] = real[i] / norm;
   }
 
   return autocorr;
@@ -388,12 +654,289 @@ function findPeriodFromAutocorrelation(
   minPeriod: number,
   maxPeriod: number
 ): { period: number; confidence: number } {
-  // Find peaks in autocorrelation (excluding lag 0)
   const peaks: Array<{ lag: number; value: number }> = [];
 
-  for (let i = Math.max(1, minPeriod); i < Math.min(autocorr.length - 1, maxPeriod); i++) {
-    if (autocorr[i] > autocorr[i - 1] && autocorr[i] > autocorr[i + 1] && autocorr[i] > 0.1) {
+  // Find local maxima (peaks) in autocorrelation
+  for (let i = minPeriod; i < Math.min(autocorr.length, maxPeriod); i++) {
+    if (
+      autocorr[i] > autocorr[i - 1] &&
+      autocorr[i] > autocorr[i + 1] &&
+      autocorr[i] > 0.1 // Minimum threshold
+    ) {
       peaks.push({ lag: i, value: autocorr[i] });
+    }
+  }
+
+  if (peaks.length === 0) {
+    return { period: 0, confidence: 0 };
+  }
+
+  // Sort by peak value
+  peaks.sort((a, b) => b.value - a.value);
+
+  // First significant peak is the fundamental period
+  const bestPeak = peaks[0];
+
+  // Verify with harmonic check
+  let harmonicConfirmed = false;
+  for (const peak of peaks.slice(1)) {
+    const ratio = peak.lag / bestPeak.lag;
+    if (Math.abs(ratio - Math.round(ratio)) < 0.1) {
+      harmonicConfirmed = true;
+      break;
+    }
+  }
+
+  const confidence = harmonicConfirmed ? bestPeak.value * 1.2 : bestPeak.value;
+
+  return {
+    period: bestPeak.lag,
+    confidence: Math.min(1, confidence),
+  };
+}
+
+/**
+ * Detect harmonic frequencies in spectrum
+ * Harmonics help identify the true fundamental frequency
+ */
+function detectHarmonics(spectrum: number[], minPeriod: number): number[] {
+  const N = spectrum.length * 2; // Original signal length
+  const peaks: Array<{ freq: number; magnitude: number }> = [];
+
+  // Find significant peaks
+  const maxMag = Math.max(...spectrum.slice(1));
+  const threshold = maxMag * 0.15;
+
+  for (let k = 2; k < spectrum.length - 1; k++) {
+    if (
+      spectrum[k] > spectrum[k - 1] &&
+      spectrum[k] > spectrum[k + 1] &&
+      spectrum[k] > threshold
+    ) {
+      const period = N / k;
+      if (period >= minPeriod) {
+        peaks.push({ freq: k, magnitude: spectrum[k] });
+      }
+    }
+  }
+
+  if (peaks.length < 2) {
+    return peaks.map(p => N / p.freq);
+  }
+
+  // Sort by magnitude
+  peaks.sort((a, b) => b.magnitude - a.magnitude);
+
+  // Find harmonic series
+  const fundamentalCandidates: number[] = [];
+
+  for (let i = 0; i < Math.min(peaks.length, 5); i++) {
+    const f0 = peaks[i].freq;
+    let harmonicCount = 1;
+
+    // Check for harmonics (2f, 3f, 4f, ...)
+    for (let h = 2; h <= 4; h++) {
+      const expectedFreq = f0 * h;
+      for (const peak of peaks) {
+        if (Math.abs(peak.freq - expectedFreq) <= 1) {
+          harmonicCount++;
+          break;
+        }
+      }
+    }
+
+    // Check for subharmonics (f/2, f/3, ...)
+    for (let h = 2; h <= 3; h++) {
+      const expectedFreq = f0 / h;
+      if (expectedFreq >= 2) {
+        for (const peak of peaks) {
+          if (Math.abs(peak.freq - expectedFreq) <= 1) {
+            fundamentalCandidates.push(N / expectedFreq);
+            break;
+          }
+        }
+      }
+    }
+
+    if (harmonicCount >= 2) {
+      fundamentalCandidates.push(N / f0);
+    }
+  }
+
+  // Remove duplicates and sort
+  const uniquePeriods = [...new Set(fundamentalCandidates.map(p => Math.round(p)))];
+  uniquePeriods.sort((a, b) => b - a); // Largest period first (lowest frequency)
+
+  return uniquePeriods;
+}
+
+/**
+ * Fuse period estimations from multiple methods
+ */
+function fusePeriodEstimations(
+  fftResult: { period: number; confidence: number },
+  acResult: { period: number; confidence: number },
+  harmonics: number[],
+  signalLength: number
+): { period: number; confidence: number } {
+  const candidates: Array<{ period: number; weight: number }> = [];
+
+  // Add FFT result
+  if (fftResult.period > 0) {
+    candidates.push({
+      period: fftResult.period,
+      weight: fftResult.confidence * 1.0,
+    });
+  }
+
+  // Add autocorrelation result
+  if (acResult.period > 0) {
+    candidates.push({
+      period: acResult.period,
+      weight: acResult.confidence * 1.2, // AC is often more reliable
+    });
+  }
+
+  // Add harmonic-detected periods
+  for (const period of harmonics) {
+    candidates.push({
+      period,
+      weight: 0.8,
+    });
+  }
+
+  if (candidates.length === 0) {
+    return { period: Math.floor(signalLength / 2), confidence: 0 };
+  }
+
+  // Group similar periods and accumulate weights
+  const groups: Map<number, { period: number; totalWeight: number; count: number }> = new Map();
+  const tolerance = 0.1; // 10% tolerance for grouping
+
+  for (const candidate of candidates) {
+    let foundGroup = false;
+
+    for (const [key, group] of groups) {
+      if (Math.abs(candidate.period - key) / key < tolerance) {
+        group.period = (group.period * group.count + candidate.period) / (group.count + 1);
+        group.totalWeight += candidate.weight;
+        group.count++;
+        foundGroup = true;
+        break;
+      }
+    }
+
+    if (!foundGroup) {
+      groups.set(candidate.period, {
+        period: candidate.period,
+        totalWeight: candidate.weight,
+        count: 1,
+      });
+    }
+  }
+
+  // Find best group
+  let bestGroup = { period: 0, totalWeight: 0, count: 0 };
+  for (const [, group] of groups) {
+    if (group.totalWeight > bestGroup.totalWeight) {
+      bestGroup = group;
+    }
+  }
+
+  // Confidence is higher when multiple methods agree
+  const agreementBonus = bestGroup.count > 1 ? 0.2 : 0;
+  const confidence = Math.min(1, bestGroup.totalWeight / candidates.length + agreementBonus);
+
+  return {
+    period: Math.round(bestGroup.period),
+    confidence,
+  };
+}
+
+/**
+ * Compute phase offset from FFT result for precise grid positioning
+ */
+function computePhaseOffset(
+  fftResult: FFTResult,
+  period: number,
+  signalLength: number
+): number {
+  const paddedLength = fftResult.magnitude.length * 2;
+  const k = Math.round(paddedLength / period);
+
+  if (k <= 0 || k >= fftResult.phase.length) {
+    return 0;
+  }
+
+  // Phase at the dominant frequency
+  const phase = fftResult.phase[k];
+
+  // Convert phase to spatial offset
+  // Phase of -π to π maps to 0 to period
+  const offset = ((-phase / (2 * Math.PI)) * period + period) % period;
+
+  // Ensure offset is within valid range
+  return Math.max(0, Math.min(offset, signalLength * 0.2));
+}
+
+/**
+ * Estimate gap size from separator positions
+ */
+function estimateGapFromSeparators(separators: number[], projection: number[]): number {
+  if (separators.length < 2) return 0;
+
+  // Measure the width of low-content regions around separators
+  const gaps: number[] = [];
+
+  for (const sep of separators) {
+    let gapStart = sep;
+    let gapEnd = sep;
+
+    // Expand left while projection is low
+    while (gapStart > 0 && projection[gapStart - 1] < 0.3) {
+      gapStart--;
+    }
+
+    // Expand right while projection is low
+    while (gapEnd < projection.length - 1 && projection[gapEnd + 1] < 0.3) {
+      gapEnd++;
+    }
+
+    const gapWidth = gapEnd - gapStart + 1;
+    if (gapWidth >= 2) {
+      gaps.push(gapWidth);
+    }
+  }
+
+  if (gaps.length === 0) return 0;
+
+  // Return median gap
+  gaps.sort((a, b) => a - b);
+  return gaps[Math.floor(gaps.length / 2)];
+}
+
+/**
+ * Find dominant period from frequency spectrum
+ */
+function findPeriodFromSpectrum(
+  spectrum: number[],
+  minPeriod: number,
+  maxPeriod: number
+): { period: number; confidence: number } {
+  const N = spectrum.length * 2; // Original signal length
+
+  // Find peaks in spectrum (which correspond to periods)
+  const peaks: Array<{ freq: number; magnitude: number; period: number }> = [];
+
+  for (let k = 2; k < spectrum.length - 1; k++) {
+    const period = N / k;
+
+    // Skip if period is out of range
+    if (period < minPeriod || period > maxPeriod) continue;
+
+    // Check if this is a local maximum
+    if (spectrum[k] > spectrum[k - 1] && spectrum[k] > spectrum[k + 1] && spectrum[k] > 0.01) {
+      peaks.push({ freq: k, magnitude: spectrum[k], period });
     }
   }
 
@@ -401,26 +944,17 @@ function findPeriodFromAutocorrelation(
     return { period: Math.floor((minPeriod + maxPeriod) / 2), confidence: 0 };
   }
 
-  // Sort by value and take the best one within valid range
-  peaks.sort((a, b) => b.value - a.value);
+  // Sort by magnitude and return the strongest
+  peaks.sort((a, b) => b.magnitude - a.magnitude);
 
   const bestPeak = peaks[0];
-  return {
-    period: bestPeak.lag,
-    confidence: bestPeak.value,
-  };
-}
+  const maxMag = Math.max(...spectrum);
+  const confidence = maxMag > 0 ? bestPeak.magnitude / maxMag : 0;
 
-/**
- * Find first content (non-empty) position
- */
-function findFirstContent(projection: number[], threshold: number): number {
-  for (let i = 0; i < projection.length; i++) {
-    if (projection[i] < threshold) {
-      return Math.max(0, i - 1);
-    }
-  }
-  return 0;
+  return {
+    period: Math.round(bestPeak.period),
+    confidence: Math.min(1, confidence),
+  };
 }
 
 /**
@@ -431,13 +965,14 @@ export function generateFFTCells(
   imageWidth: number,
   imageHeight: number
 ): Array<{ x: number; y: number; width: number; height: number; index: number }> {
-  const { rows, cols, offsetX, offsetY, cellWidth, cellHeight } = result.grid;
+  const { rows, cols, offsetX, offsetY, cellWidth, cellHeight, gapX, gapY } = result.grid;
   const cells: Array<{ x: number; y: number; width: number; height: number; index: number }> = [];
 
   for (let row = 0; row < rows; row++) {
     for (let col = 0; col < cols; col++) {
-      const x = offsetX + col * cellWidth;
-      const y = offsetY + row * cellHeight;
+      // Account for gaps between cells
+      const x = offsetX + col * (cellWidth + gapX);
+      const y = offsetY + row * (cellHeight + gapY);
 
       const actualWidth = Math.min(cellWidth, imageWidth - x);
       const actualHeight = Math.min(cellHeight, imageHeight - y);
