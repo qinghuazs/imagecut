@@ -10,6 +10,7 @@ import {
   Col,
   Progress,
   InputNumber,
+  Image,
 } from 'antd';
 import {
   LineChartOutlined,
@@ -407,21 +408,40 @@ export default function FFTModePage() {
 
             {/* Results */}
             {slices.length > 0 && (
-              <Card title={`Sliced Results (${slices.length})`}>
-                <div className="grid grid-cols-6 gap-2 max-h-96 overflow-y-auto">
-                  {slices.map((slice) => (
-                    <div key={slice.index} className="relative group">
-                      <img
-                        src={slice.dataUrl}
-                        alt={`Slice ${slice.index + 1}`}
-                        className="w-full h-auto border border-gray-200 rounded"
-                      />
-                      <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 flex items-center justify-center text-white text-xs transition-opacity">
-                        #{slice.index + 1}
+              <Card
+                title={`Sliced Results (${slices.length})`}
+                extra={
+                  <span className="text-xs text-gray-400">Click image to preview</span>
+                }
+              >
+                <Image.PreviewGroup
+                  preview={{
+                    onChange: (current) => console.log(`Current preview: ${current}`),
+                  }}
+                >
+                  <div className="grid grid-cols-6 gap-2 max-h-96 overflow-y-auto p-1">
+                    {slices.map((slice) => (
+                      <div key={slice.index} className="relative group">
+                        <Image
+                          src={slice.dataUrl}
+                          alt={`Slice ${slice.index + 1}`}
+                          className="w-full h-auto border border-gray-200 rounded cursor-pointer"
+                          preview={{
+                            mask: (
+                              <div className="flex flex-col items-center justify-center">
+                                <span className="text-sm font-medium">#{slice.index + 1}</span>
+                                <span className="text-xs">{slice.width}×{slice.height}</span>
+                              </div>
+                            ),
+                          }}
+                        />
+                        <div className="absolute top-1 left-1 bg-black/60 text-white text-xs px-1.5 py-0.5 rounded pointer-events-none">
+                          #{slice.index + 1}
+                        </div>
                       </div>
-                    </div>
-                  ))}
-                </div>
+                    ))}
+                  </div>
+                </Image.PreviewGroup>
               </Card>
             )}
           </div>
