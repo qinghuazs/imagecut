@@ -39,6 +39,8 @@ export default {
     smartDetection: '智能检测',
     fftMode: 'FFT 模式',
     psoMode: 'PSO 模式',
+    lightMode: '切换到亮色模式',
+    darkMode: '切换到暗色模式',
   },
 
   // Image Uploader

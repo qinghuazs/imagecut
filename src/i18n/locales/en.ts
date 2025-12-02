@@ -39,6 +39,8 @@ export default {
     smartDetection: 'Smart Detection',
     fftMode: 'FFT Mode',
     psoMode: 'PSO Mode',
+    lightMode: 'Switch to Light Mode',
+    darkMode: 'Switch to Dark Mode',
   },
 
   // Image Uploader
