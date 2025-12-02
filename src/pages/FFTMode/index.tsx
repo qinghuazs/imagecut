@@ -19,6 +19,8 @@ import {
   ScissorOutlined,
 } from '@ant-design/icons';
 import ImageUploader from '../../components/ImageUploader';
+import Ruler, { RULER_SIZE } from '../../components/Ruler';
+import { useTheme } from '../../theme';
 import { detectGridWithFFT, generateFFTCells } from '../../utils/fftDetector';
 import type { FFTDetectionResult } from '../../utils/fftDetector';
 import JSZip from 'jszip';
@@ -35,12 +37,15 @@ interface SliceResult {
 
 export default function FFTModePage() {
   const { t } = useI18n();
+  const { isDark } = useTheme();
   const [imageUrl, setImageUrl] = useState<string | null>(null);
   const [imageSize, setImageSize] = useState({ width: 0, height: 0 });
   const [isDetecting, setIsDetecting] = useState(false);
   const [isSlicing, setIsSlicing] = useState(false);
   const [detection, setDetection] = useState<FFTDetectionResult | null>(null);
   const [slices, setSlices] = useState<SliceResult[]>([]);
+  const [canvasDisplaySize, setCanvasDisplaySize] = useState({ width: 0, height: 0 });
+  const [canvasScale, setCanvasScale] = useState(1);
 
   // Parameters
   const [sensitivity, setSensitivity] = useState(0.1);
@@ -172,6 +177,8 @@ export default function FFTModePage() {
 
       canvas.width = img.width * scale;
       canvas.height = img.height * scale;
+      setCanvasDisplaySize({ width: canvas.width, height: canvas.height });
+      setCanvasScale(scale);
 
       ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
 
@@ -289,12 +296,55 @@ export default function FFTModePage() {
                 }
               >
                 <div ref={containerRef} className="w-full flex flex-col items-center gap-4">
-                  <canvas
-                    ref={canvasRef}
-                    className="border border-gray-200 rounded-lg shadow-sm"
-                  />
+                  {/* Ruler container with canvas */}
+                  <div
+                    className={`relative border rounded-lg shadow-sm overflow-hidden ${isDark ? 'border-gray-600 bg-gray-800' : 'border-gray-200 bg-white'}`}
+                    style={{
+                      width: (canvasDisplaySize.width || 0) + RULER_SIZE,
+                      height: (canvasDisplaySize.height || 0) + RULER_SIZE,
+                    }}
+                  >
+                    {/* Corner square */}
+                    <div
+                      className={`absolute top-0 left-0 ${isDark ? 'bg-gray-700 border-gray-600' : 'bg-gray-100 border-gray-200'} border-r border-b flex items-center justify-center`}
+                      style={{ width: RULER_SIZE, height: RULER_SIZE }}
+                    >
+                      <span className={`text-[8px] ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>px</span>
+                    </div>
+
+                    {/* Horizontal ruler (top) */}
+                    {canvasDisplaySize.width > 0 && (
+                      <div className="absolute top-0" style={{ left: RULER_SIZE }}>
+                        <Ruler
+                          orientation="horizontal"
+                          length={canvasDisplaySize.width}
+                          imageLength={imageSize.width}
+                          scale={canvasScale}
+                        />
+                      </div>
+                    )}
+
+                    {/* Vertical ruler (left) */}
+                    {canvasDisplaySize.height > 0 && (
+                      <div className="absolute left-0" style={{ top: RULER_SIZE }}>
+                        <Ruler
+                          orientation="vertical"
+                          length={canvasDisplaySize.height}
+                          imageLength={imageSize.height}
+                          scale={canvasScale}
+                        />
+                      </div>
+                    )}
+
+                    {/* Canvas area */}
+                    <canvas
+                      ref={canvasRef}
+                      className="absolute"
+                      style={{ top: RULER_SIZE, left: RULER_SIZE }}
+                    />
+                  </div>
                   {detection && (
-                    <div className="text-xs text-gray-500 flex items-center gap-4">
+                    <div className={`text-xs flex items-center gap-4 ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>
                       <span>
                         {t.fftMode.rowPeriod}: <strong>{detection.analysis.rowPeriod.toFixed(1)}px</strong>
                       </span>

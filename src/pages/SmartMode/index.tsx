@@ -23,6 +23,8 @@ import {
   ScissorOutlined,
 } from '@ant-design/icons';
 import ImageUploader from '../../components/ImageUploader';
+import Ruler, { RULER_SIZE } from '../../components/Ruler';
+import { useTheme } from '../../theme';
 import { smartDetect } from '../../utils/smartDetector';
 import type { DetectionResult, DetectedCell } from '../../utils/smartDetector';
 import { extractElements } from '../../utils/elementExtractor';
@@ -102,6 +104,7 @@ const describeBoundaryLabel = (axis: 'row' | 'col', index: number, total: number
 
 export default function SmartModePage() {
   const { t } = useI18n();
+  const { isDark } = useTheme();
   const [imageUrl, setImageUrl] = useState<string>('');
   const [isDetecting, setIsDetecting] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
@@ -605,15 +608,61 @@ export default function SmartModePage() {
                 }
               >
                 <div ref={containerRef} className="w-full flex flex-col items-center gap-4">
+                  {/* Ruler container with canvas */}
                   <div
-                    className="relative border border-gray-200 rounded-lg shadow-sm"
-                    style={{ width: canvasDisplaySize.width || '100%', height: canvasDisplaySize.height || 'auto' }}
+                    className={`relative border rounded-lg shadow-sm overflow-hidden ${isDark ? 'border-gray-600 bg-gray-800' : 'border-gray-200 bg-white'}`}
+                    style={{
+                      width: (canvasDisplaySize.width || 0) + RULER_SIZE,
+                      height: (canvasDisplaySize.height || 0) + RULER_SIZE,
+                    }}
                   >
-                    <canvas
-                      ref={canvasRef}
-                      className="block w-full h-full rounded-lg"
-                      style={{ touchAction: 'none' }}
-                    />
+                    {/* Corner square */}
+                    <div
+                      className={`absolute top-0 left-0 ${isDark ? 'bg-gray-700 border-gray-600' : 'bg-gray-100 border-gray-200'} border-r border-b flex items-center justify-center`}
+                      style={{ width: RULER_SIZE, height: RULER_SIZE }}
+                    >
+                      <span className={`text-[8px] ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>px</span>
+                    </div>
+
+                    {/* Horizontal ruler (top) */}
+                    {canvasDisplaySize.width > 0 && (
+                      <div className="absolute top-0" style={{ left: RULER_SIZE }}>
+                        <Ruler
+                          orientation="horizontal"
+                          length={canvasDisplaySize.width}
+                          imageLength={imageSize?.width || 0}
+                          scale={canvasScale}
+                        />
+                      </div>
+                    )}
+
+                    {/* Vertical ruler (left) */}
+                    {canvasDisplaySize.height > 0 && (
+                      <div className="absolute left-0" style={{ top: RULER_SIZE }}>
+                        <Ruler
+                          orientation="vertical"
+                          length={canvasDisplaySize.height}
+                          imageLength={imageSize?.height || 0}
+                          scale={canvasScale}
+                        />
+                      </div>
+                    )}
+
+                    {/* Canvas area */}
+                    <div
+                      className="absolute"
+                      style={{
+                        top: RULER_SIZE,
+                        left: RULER_SIZE,
+                        width: canvasDisplaySize.width || '100%',
+                        height: canvasDisplaySize.height || 'auto',
+                      }}
+                    >
+                      <canvas
+                        ref={canvasRef}
+                        className="block w-full h-full"
+                        style={{ touchAction: 'none' }}
+                      />
                     {manualAdjust.rows > 0 && manualAdjust.cols > 0 && (
                       <div className="absolute inset-0" style={{ cursor: draggingLine ? 'grabbing' : 'default' }}>
                         {activeRowBoundaries.map((value, idx) => {
@@ -670,8 +719,9 @@ export default function SmartModePage() {
                         })}
                       </div>
                     )}
+                    </div>
                   </div>
-                  <div className="text-xs text-gray-500 flex items-center gap-4">
+                  <div className={`text-xs flex items-center gap-4 ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>
                     <span className="flex items-center gap-1">
                       <span className="w-3 h-3 bg-blue-500/20 border-2 border-blue-500 inline-block rounded"></span>
                       {t.smartMode.contentCells}
