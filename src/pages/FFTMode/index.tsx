@@ -414,7 +414,7 @@ export default function FFTModePage() {
                   <span className="text-xs text-gray-400">Click image to preview</span>
                 }
               >
-                <Image.PreviewGroup
+                <AntImage.PreviewGroup
                   preview={{
                     onChange: (current) => console.log(`Current preview: ${current}`),
                   }}
@@ -422,7 +422,7 @@ export default function FFTModePage() {
                   <div className="grid grid-cols-6 gap-2 max-h-96 overflow-y-auto p-1">
                     {slices.map((slice) => (
                       <div key={slice.index} className="relative group">
-                        <Image
+                        <AntImage
                           src={slice.dataUrl}
                           alt={`Slice ${slice.index + 1}`}
                           className="w-full h-auto border border-gray-200 rounded cursor-pointer"
@@ -441,7 +441,7 @@ export default function FFTModePage() {
                       </div>
                     ))}
                   </div>
-                </Image.PreviewGroup>
+                </AntImage.PreviewGroup>
               </Card>
             )}
           </div>

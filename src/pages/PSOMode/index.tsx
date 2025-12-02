@@ -350,7 +350,7 @@ export default function PSOModePage() {
             {/* Results */}
             {slices.length > 0 && (
               <Card title={`Sliced Results (${slices.length})`}>
-                <Image.PreviewGroup
+                <AntImage.PreviewGroup
                   preview={{
                     onChange: (current) => console.log(`Current preview: ${current}`),
                   }}
@@ -358,7 +358,7 @@ export default function PSOModePage() {
                   <div className="grid grid-cols-6 gap-2 max-h-96 overflow-y-auto p-1">
                     {slices.map((slice) => (
                       <div key={slice.index} className="relative group">
-                        <Image
+                        <AntImage
                           src={slice.dataUrl}
                           alt={`Slice ${slice.index + 1}`}
                           className="w-full h-auto border border-gray-200 rounded cursor-pointer"
@@ -374,7 +374,7 @@ export default function PSOModePage() {
                       </div>
                     ))}
                   </div>
-                </Image.PreviewGroup>
+                </AntImage.PreviewGroup>
               </Card>
             )}
           </div>
