@@ -1,31 +1,38 @@
 import { Link, useLocation } from 'react-router-dom';
-import { Menu } from 'antd';
-import { ScissorOutlined, ScanOutlined, LineChartOutlined, AimOutlined } from '@ant-design/icons';
+import { Menu, Button, Dropdown } from 'antd';
+import { ScissorOutlined, ScanOutlined, LineChartOutlined, AimOutlined, GlobalOutlined } from '@ant-design/icons';
+import { useI18n, type Locale } from '../../i18n';
 
 export default function Layout({ children }: { children: React.ReactNode }) {
   const location = useLocation();
+  const { locale, setLocale, t } = useI18n();
 
   const menuItems = [
     {
       key: '/',
       icon: <ScissorOutlined />,
-      label: <Link to="/">Grid Mode</Link>,
+      label: <Link to="/">{t.nav.gridMode}</Link>,
     },
     {
       key: '/smart',
       icon: <ScanOutlined />,
-      label: <Link to="/smart">Smart Detection</Link>,
+      label: <Link to="/smart">{t.nav.smartDetection}</Link>,
     },
     {
       key: '/fft',
       icon: <LineChartOutlined />,
-      label: <Link to="/fft">FFT Mode</Link>,
+      label: <Link to="/fft">{t.nav.fftMode}</Link>,
     },
     {
       key: '/pso',
       icon: <AimOutlined />,
-      label: <Link to="/pso">PSO Mode</Link>,
+      label: <Link to="/pso">{t.nav.psoMode}</Link>,
     },
+  ];
+
+  const languageItems = [
+    { key: 'en', label: 'English' },
+    { key: 'zh', label: '中文' },
   ];
 
   return (
@@ -44,6 +51,18 @@ export default function Layout({ children }: { children: React.ReactNode }) {
               items={menuItems}
               className="flex-1 border-none"
             />
+            <Dropdown
+              menu={{
+                items: languageItems,
+                selectedKeys: [locale],
+                onClick: ({ key }) => setLocale(key as Locale),
+              }}
+              placement="bottomRight"
+            >
+              <Button type="text" icon={<GlobalOutlined />}>
+                {locale === 'zh' ? '中文' : 'EN'}
+              </Button>
+            </Dropdown>
           </div>
         </div>
       </div>

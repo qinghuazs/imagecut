@@ -1,6 +1,7 @@
 import { InputNumber, Collapse, Space } from 'antd';
 import { SettingOutlined } from '@ant-design/icons';
 import type { GridConfig } from '../../types';
+import { useI18n } from '../../i18n';
 
 interface GridConfigProps {
   config: GridConfig;
@@ -9,6 +10,8 @@ interface GridConfigProps {
 }
 
 export default function GridConfigPanel({ config, onChange, disabled }: GridConfigProps) {
+  const { t } = useI18n();
+
   const handleChange = (key: keyof GridConfig, value: number | null) => {
     if (value !== null && value >= 0) {
       onChange({ ...config, [key]: value });
@@ -20,7 +23,7 @@ export default function GridConfigPanel({ config, onChange, disabled }: GridConf
       {/* Basic Config */}
       <div className="grid grid-cols-2 gap-4">
         <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1">Rows</label>
+          <label className="block text-sm font-medium text-gray-700 mb-1">{t.gridConfig.rows}</label>
           <InputNumber
             min={1}
             max={100}
@@ -31,7 +34,7 @@ export default function GridConfigPanel({ config, onChange, disabled }: GridConf
           />
         </div>
         <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1">Columns</label>
+          <label className="block text-sm font-medium text-gray-700 mb-1">{t.gridConfig.columns}</label>
           <InputNumber
             min={1}
             max={100}
@@ -52,7 +55,7 @@ export default function GridConfigPanel({ config, onChange, disabled }: GridConf
             label: (
               <Space>
                 <SettingOutlined />
-                <span>Advanced Options</span>
+                <span>{t.gridConfig.advancedOptions}</span>
               </Space>
             ),
             children: (
@@ -60,7 +63,7 @@ export default function GridConfigPanel({ config, onChange, disabled }: GridConf
                 <div className="grid grid-cols-2 gap-4">
                   <div>
                     <label className="block text-sm font-medium text-gray-700 mb-1">
-                      Offset X (px)
+                      {t.gridConfig.offsetX}
                     </label>
                     <InputNumber
                       min={0}
@@ -72,7 +75,7 @@ export default function GridConfigPanel({ config, onChange, disabled }: GridConf
                   </div>
                   <div>
                     <label className="block text-sm font-medium text-gray-700 mb-1">
-                      Offset Y (px)
+                      {t.gridConfig.offsetY}
                     </label>
                     <InputNumber
                       min={0}
@@ -86,7 +89,7 @@ export default function GridConfigPanel({ config, onChange, disabled }: GridConf
                 <div className="grid grid-cols-2 gap-4">
                   <div>
                     <label className="block text-sm font-medium text-gray-700 mb-1">
-                      Gap X (px)
+                      {t.gridConfig.gapX}
                     </label>
                     <InputNumber
                       min={0}
@@ -98,7 +101,7 @@ export default function GridConfigPanel({ config, onChange, disabled }: GridConf
                   </div>
                   <div>
                     <label className="block text-sm font-medium text-gray-700 mb-1">
-                      Gap Y (px)
+                      {t.gridConfig.gapY}
                     </label>
                     <InputNumber
                       min={0}

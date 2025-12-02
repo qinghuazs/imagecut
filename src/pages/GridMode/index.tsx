@@ -8,8 +8,10 @@ import ResultPanel from '../../components/ResultPanel';
 import { useImageCutter } from '../../hooks/useImageCutter';
 import { calculateSliceDimensions } from '../../utils/imageProcessor';
 import type { SliceInfo } from '../../types';
+import { useI18n } from '../../i18n';
 
 export default function GridModePage() {
+  const { t } = useI18n();
   const {
     imageUrl,
     imageSize,
@@ -89,18 +91,18 @@ export default function GridModePage() {
             }
           : undefined
       );
-      message.success('Image sliced successfully!');
+      message.success(t.gridMode.sliceSuccess);
     } catch {
-      message.error('Failed to slice image');
+      message.error(t.gridMode.sliceFailed);
     }
   };
 
   const handleDownloadAll = async () => {
     try {
       await downloadAll();
-      message.success('Download started!');
+      message.success(t.gridMode.downloadStarted);
     } catch {
-      message.error('Failed to download');
+      message.error(t.gridMode.downloadFailed);
     }
   };
 
@@ -124,10 +126,10 @@ export default function GridModePage() {
         <div className="text-center mb-8">
           <h1 className="text-3xl font-bold text-gray-800 flex items-center justify-center gap-2">
             <ScissorOutlined className="text-blue-500" />
-            Grid Mode - Manual Configuration
+            {t.gridMode.title}
           </h1>
           <p className="text-gray-500 mt-2">
-            Manually configure rows, columns and offsets to slice your image
+            {t.gridMode.subtitle}
           </p>
         </div>
 
@@ -144,14 +146,14 @@ export default function GridModePage() {
             {/* Preview Area */}
             {imageUrl && (
               <Card
-                title="Preview"
+                title={t.common.preview}
                 extra={
                   <Button
                     icon={<ReloadOutlined />}
                     onClick={handleReset}
                     size="small"
                   >
-                    Reset
+                    {t.common.reset}
                   </Button>
                 }
               >
@@ -176,7 +178,7 @@ export default function GridModePage() {
           {/* Right Panel - Config */}
           <div className="space-y-4">
             {/* Grid Config */}
-            <Card title="Grid Configuration">
+            <Card title={t.gridConfig.title}>
               <GridConfigPanel
                 config={gridConfig}
                 onChange={setGridConfig}
@@ -186,9 +188,9 @@ export default function GridModePage() {
 
             {/* Fine-tune Toggle */}
             {imageUrl && (
-              <Card title="Fine-tune" size="small">
+              <Card title={t.gridMode.fineTune} size="small">
                 <div className="flex items-center justify-between">
-                  <span className="text-sm">Adjust grid lines</span>
+                  <span className="text-sm">{t.gridMode.adjustGridLines}</span>
                   <Switch
                     checked={enableBoundaryAdjust}
                     onChange={handleToggleBoundaryAdjust}
@@ -197,7 +199,7 @@ export default function GridModePage() {
                 </div>
                 {enableBoundaryAdjust && (
                   <p className="text-xs text-gray-500 mt-2">
-                    Drag the blue lines on the preview to fine-tune grid positions
+                    {t.gridMode.dragTip}
                   </p>
                 )}
               </Card>
@@ -205,18 +207,18 @@ export default function GridModePage() {
 
             {/* Stats */}
             {imageUrl && (
-              <Card title="Slice Info">
+              <Card title={t.gridMode.sliceInfo}>
                 <Row gutter={16}>
                   <Col span={12}>
                     <Statistic
-                      title="Image Size"
+                      title={t.gridMode.imageSize}
                       value={`${imageSize.width} x ${imageSize.height}`}
                       valueStyle={{ fontSize: 14 }}
                     />
                   </Col>
                   <Col span={12}>
                     <Statistic
-                      title="Slice Size"
+                      title={t.gridMode.sliceSize}
                       value={`${sliceDimensions.width} x ${sliceDimensions.height}`}
                       valueStyle={{ fontSize: 14 }}
                     />
@@ -226,9 +228,9 @@ export default function GridModePage() {
                 <Row>
                   <Col span={24}>
                     <Statistic
-                      title="Total Slices"
+                      title={t.gridMode.totalSlices}
                       value={totalSlices}
-                      suffix="images"
+                      suffix={t.common.images}
                       valueStyle={{ fontSize: 20, color: '#1890ff' }}
                     />
                   </Col>
@@ -248,7 +250,7 @@ export default function GridModePage() {
                     block
                     size="large"
                   >
-                    {isProcessing ? 'Processing...' : 'Slice Image'}
+                    {isProcessing ? t.common.processing : t.gridMode.sliceImage}
                   </Button>
 
                   {slices.length > 0 && (
@@ -258,7 +260,7 @@ export default function GridModePage() {
                       block
                       size="large"
                     >
-                      Download All (ZIP)
+                      {t.gridMode.downloadAll}
                     </Button>
                   )}
                 </Space>
@@ -276,7 +278,7 @@ export default function GridModePage() {
 
         {/* Footer */}
         <div className="text-center mt-8 text-gray-400 text-sm">
-          All processing is done locally in your browser. No images are uploaded to any server.
+          {t.footer.privacy}
         </div>
       </div>
     </div>

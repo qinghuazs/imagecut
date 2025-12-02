@@ -1,6 +1,7 @@
 import { Upload, message } from 'antd';
 import { InboxOutlined } from '@ant-design/icons';
 import type { UploadProps } from 'antd';
+import { useI18n } from '../../i18n';
 
 const { Dragger } = Upload;
 
@@ -13,6 +14,8 @@ const ACCEPTED_TYPES = ['image/png', 'image/jpeg', 'image/jpg', 'image/webp', 'i
 const MAX_SIZE = 20 * 1024 * 1024; // 20MB
 
 export default function ImageUploader({ onImageLoad, disabled }: ImageUploaderProps) {
+  const { t } = useI18n();
+
   const uploadProps: UploadProps = {
     name: 'file',
     multiple: false,
@@ -22,13 +25,13 @@ export default function ImageUploader({ onImageLoad, disabled }: ImageUploaderPr
     beforeUpload: (file) => {
       // Validate file type
       if (!ACCEPTED_TYPES.includes(file.type)) {
-        message.error('Please upload a valid image file (PNG, JPG, WebP, GIF, BMP)');
+        message.error(t.uploader.invalidType);
         return Upload.LIST_IGNORE;
       }
 
       // Validate file size
       if (file.size > MAX_SIZE) {
-        message.error('Image size must be less than 20MB');
+        message.error(t.uploader.tooLarge);
         return Upload.LIST_IGNORE;
       }
 
@@ -41,7 +44,7 @@ export default function ImageUploader({ onImageLoad, disabled }: ImageUploaderPr
           onImageLoad(file, imageUrl, img.width, img.height);
         };
         img.onerror = () => {
-          message.error('Failed to load image');
+          message.error(t.uploader.loadError);
         };
         img.src = imageUrl;
       };
@@ -57,10 +60,10 @@ export default function ImageUploader({ onImageLoad, disabled }: ImageUploaderPr
         <InboxOutlined className="text-4xl text-blue-500" />
       </p>
       <p className="ant-upload-text text-base">
-        Click or drag image to upload
+        {t.uploader.title}
       </p>
       <p className="ant-upload-hint text-gray-500">
-        Supports PNG, JPG, WebP, GIF, BMP (max 20MB)
+        {t.uploader.hint}
       </p>
     </Dragger>
   );

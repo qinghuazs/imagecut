@@ -1,6 +1,7 @@
 import { Button, Card, Image, Tooltip, Space } from 'antd';
 import { DownloadOutlined, ZoomInOutlined } from '@ant-design/icons';
 import type { SliceResult } from '../../types';
+import { useI18n } from '../../i18n';
 
 interface ResultPanelProps {
   slices: SliceResult[];
@@ -8,16 +9,18 @@ interface ResultPanelProps {
 }
 
 export default function ResultPanel({ slices, onDownloadOne }: ResultPanelProps) {
+  const { t } = useI18n();
+
   if (slices.length === 0) return null;
 
   return (
     <Card
-      title={`Sliced Results (${slices.length} images)`}
+      title={`${t.result.title} (${slices.length} ${t.common.images})`}
       className="mt-4"
       extra={
         <Space className="text-gray-500 text-sm">
           <ZoomInOutlined />
-          <span>Click to preview</span>
+          <span>{t.result.clickToPreview}</span>
         </Space>
       }
     >
@@ -63,7 +66,7 @@ export default function ResultPanel({ slices, onDownloadOne }: ResultPanelProps)
                   mask: (
                     <div className="flex flex-col items-center justify-center h-full">
                       <ZoomInOutlined className="text-lg" />
-                      <span className="text-xs mt-1">Preview</span>
+                      <span className="text-xs mt-1">{t.common.preview}</span>
                     </div>
                   ),
                 }}
@@ -73,7 +76,7 @@ export default function ResultPanel({ slices, onDownloadOne }: ResultPanelProps)
                 className="absolute top-1 right-1 opacity-0 group-hover:opacity-100 transition-opacity"
                 onClick={(e) => e.stopPropagation()}
               >
-                <Tooltip title="Download">
+                <Tooltip title={t.common.download}>
                   <Button
                     type="primary"
                     size="small"
