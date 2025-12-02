@@ -1,6 +1,6 @@
 /**
- * FFT-based Grid Detection Algorithm
- * Uses Fast Fourier Transform to detect periodic grid patterns in sprite sheets
+ * FFT-based Grid Detection Algorithm (Improved)
+ * Uses autocorrelation and projection histogram to detect periodic grid patterns
  */
 
 export interface FFTDetectionResult {
@@ -20,6 +20,8 @@ export interface FFTDetectionResult {
     colPhase: number;
     rowSpectrum: number[];
     colSpectrum: number[];
+    rowProjection: number[];
+    colProjection: number[];
   };
 }
 
@@ -30,7 +32,7 @@ export interface FFTOptions {
 }
 
 /**
- * Detect grid using FFT analysis on row/column projections
+ * Detect grid using autocorrelation on row/column projections
  */
 export async function detectGridWithFFT(
   imageUrl: string,
@@ -49,42 +51,86 @@ export async function detectGridWithFFT(
   const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
   const { width, height, data } = imageData;
 
-  // Step 1: Compute row and column projections (sum of gradients)
-  const rowProjection = computeRowProjection(data, width, height, sensitivity);
-  const colProjection = computeColProjection(data, width, height, sensitivity);
+  // Step 1: Detect background color
+  const bgColor = detectBackgroundColor(data, width, height);
 
-  // Step 2: Apply FFT to projections
-  const rowSpectrum = computeFFT(rowProjection);
-  const colSpectrum = computeFFT(colProjection);
+  // Step 2: Compute "emptiness" projections (how empty each row/col is)
+  const rowProjection = computeEmptinessProjection(data, width, height, bgColor, sensitivity, 'row');
+  const colProjection = computeEmptinessProjection(data, width, height, bgColor, sensitivity, 'col');
 
-  // Step 3: Find dominant frequencies (grid periods)
-  const rowPeriodResult = findDominantPeriod(rowSpectrum, height, minCellSize, maxCells);
-  const colPeriodResult = findDominantPeriod(colSpectrum, width, minCellSize, maxCells);
+  // Step 3: Find separator lines (peaks in emptiness)
+  const rowSeparators = findSeparators(rowProjection, minCellSize, height);
+  const colSeparators = findSeparators(colProjection, minCellSize, width);
 
-  // Step 4: Compute phase to find offset
-  const rowPhase = computePhase(rowProjection, rowPeriodResult.period);
-  const colPhase = computePhase(colProjection, colPeriodResult.period);
+  // Step 4: Compute autocorrelation to find period
+  const rowAutocorr = computeAutocorrelation(rowProjection);
+  const colAutocorr = computeAutocorrelation(colProjection);
 
-  // Step 5: Calculate grid parameters
-  const rows = Math.max(1, Math.round(height / rowPeriodResult.period));
-  const cols = Math.max(1, Math.round(width / colPeriodResult.period));
+  // Step 5: Find dominant period from autocorrelation
+  const rowPeriodResult = findPeriodFromAutocorrelation(rowAutocorr, minCellSize, Math.floor(height / 2));
+  const colPeriodResult = findPeriodFromAutocorrelation(colAutocorr, minCellSize, Math.floor(width / 2));
 
-  const cellHeight = Math.floor(height / rows);
-  const cellWidth = Math.floor(width / cols);
+  // Step 6: Calculate grid from separators or period
+  let rows: number, cols: number, offsetX: number, offsetY: number, cellWidth: number, cellHeight: number;
 
-  // Phase to offset conversion
-  const offsetY = Math.round((rowPhase / (2 * Math.PI)) * rowPeriodResult.period) % cellHeight;
-  const offsetX = Math.round((colPhase / (2 * Math.PI)) * colPeriodResult.period) % cellWidth;
+  if (rowSeparators.length >= 2 && colSeparators.length >= 2) {
+    // Use detected separators
+    rows = rowSeparators.length - 1;
+    cols = colSeparators.length - 1;
+    offsetX = colSeparators[0];
+    offsetY = rowSeparators[0];
 
-  // Confidence based on peak prominence
-  const confidence = (rowPeriodResult.confidence + colPeriodResult.confidence) / 2;
+    // Calculate average cell size from separators
+    const rowGaps = [];
+    for (let i = 1; i < rowSeparators.length; i++) {
+      rowGaps.push(rowSeparators[i] - rowSeparators[i - 1]);
+    }
+    const colGaps = [];
+    for (let i = 1; i < colSeparators.length; i++) {
+      colGaps.push(colSeparators[i] - colSeparators[i - 1]);
+    }
+
+    cellHeight = Math.round(rowGaps.reduce((a, b) => a + b, 0) / rowGaps.length);
+    cellWidth = Math.round(colGaps.reduce((a, b) => a + b, 0) / colGaps.length);
+  } else {
+    // Fall back to period-based calculation
+    const period_row = rowPeriodResult.period || Math.floor(height / 2);
+    const period_col = colPeriodResult.period || Math.floor(width / 2);
+
+    rows = Math.max(1, Math.min(maxCells, Math.round(height / period_row)));
+    cols = Math.max(1, Math.min(maxCells, Math.round(width / period_col)));
+
+    cellHeight = Math.floor(height / rows);
+    cellWidth = Math.floor(width / cols);
+
+    // Find offset by looking for first content
+    offsetY = findFirstContent(rowProjection, 0.5);
+    offsetX = findFirstContent(colProjection, 0.5);
+  }
+
+  // Clamp values
+  rows = Math.max(1, Math.min(maxCells, rows));
+  cols = Math.max(1, Math.min(maxCells, cols));
+  offsetX = Math.max(0, Math.min(width - cols * minCellSize, offsetX));
+  offsetY = Math.max(0, Math.min(height - rows * minCellSize, offsetY));
+
+  // Recalculate cell size if needed
+  if (cellWidth < minCellSize) {
+    cellWidth = Math.floor((width - offsetX) / cols);
+  }
+  if (cellHeight < minCellSize) {
+    cellHeight = Math.floor((height - offsetY) / rows);
+  }
+
+  // Calculate confidence
+  const confidence = Math.min(1, (rowPeriodResult.confidence + colPeriodResult.confidence) / 2);
 
   return {
     grid: {
       rows,
       cols,
-      offsetX: Math.max(0, offsetX),
-      offsetY: Math.max(0, offsetY),
+      offsetX,
+      offsetY,
       cellWidth,
       cellHeight,
       confidence,
@@ -92,17 +138,16 @@ export async function detectGridWithFFT(
     analysis: {
       rowPeriod: rowPeriodResult.period,
       colPeriod: colPeriodResult.period,
-      rowPhase,
-      colPhase,
-      rowSpectrum,
-      colSpectrum,
+      rowPhase: offsetY,
+      colPhase: offsetX,
+      rowSpectrum: rowAutocorr,
+      colSpectrum: colAutocorr,
+      rowProjection,
+      colProjection,
     },
   };
 }
 
-/**
- * Load image from URL
- */
 function loadImage(url: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
@@ -114,201 +159,268 @@ function loadImage(url: string): Promise<HTMLImageElement> {
 }
 
 /**
- * Compute row projection - sum of gradient magnitudes for each row
+ * Detect background color from image corners
  */
-function computeRowProjection(
+function detectBackgroundColor(
   data: Uint8ClampedArray,
   width: number,
-  height: number,
-  sensitivity: number
-): number[] {
-  const projection = new Array(height).fill(0);
-  const threshold = 255 * sensitivity;
+  height: number
+): { r: number; g: number; b: number; a: number } {
+  const samples: Array<{ r: number; g: number; b: number; a: number }> = [];
 
-  for (let y = 0; y < height; y++) {
-    let rowSum = 0;
-    for (let x = 0; x < width - 1; x++) {
+  // Sample corners and edges
+  const sampleSize = 5;
+  const positions = [
+    // Corners
+    ...getCornerPositions(0, 0, sampleSize),
+    ...getCornerPositions(width - sampleSize, 0, sampleSize),
+    ...getCornerPositions(0, height - sampleSize, sampleSize),
+    ...getCornerPositions(width - sampleSize, height - sampleSize, sampleSize),
+  ];
+
+  for (const [x, y] of positions) {
+    if (x >= 0 && x < width && y >= 0 && y < height) {
       const idx = (y * width + x) * 4;
-      const nextIdx = idx + 4;
-
-      // Compute horizontal gradient
-      const dr = Math.abs(data[idx] - data[nextIdx]);
-      const dg = Math.abs(data[idx + 1] - data[nextIdx + 1]);
-      const db = Math.abs(data[idx + 2] - data[nextIdx + 2]);
-      const gradient = (dr + dg + db) / 3;
-
-      if (gradient > threshold) {
-        rowSum += gradient;
-      }
+      samples.push({
+        r: data[idx],
+        g: data[idx + 1],
+        b: data[idx + 2],
+        a: data[idx + 3],
+      });
     }
-
-    // Also check vertical gradient
-    if (y < height - 1) {
-      for (let x = 0; x < width; x++) {
-        const idx = (y * width + x) * 4;
-        const belowIdx = ((y + 1) * width + x) * 4;
-
-        const dr = Math.abs(data[idx] - data[belowIdx]);
-        const dg = Math.abs(data[idx + 1] - data[belowIdx + 1]);
-        const db = Math.abs(data[idx + 2] - data[belowIdx + 2]);
-        const gradient = (dr + dg + db) / 3;
-
-        if (gradient > threshold) {
-          rowSum += gradient;
-        }
-      }
-    }
-
-    projection[y] = rowSum;
   }
 
-  return projection;
-}
-
-/**
- * Compute column projection - sum of gradient magnitudes for each column
- */
-function computeColProjection(
-  data: Uint8ClampedArray,
-  width: number,
-  height: number,
-  sensitivity: number
-): number[] {
-  const projection = new Array(width).fill(0);
-  const threshold = 255 * sensitivity;
-
-  for (let x = 0; x < width; x++) {
-    let colSum = 0;
-    for (let y = 0; y < height - 1; y++) {
-      const idx = (y * width + x) * 4;
-      const belowIdx = ((y + 1) * width + x) * 4;
-
-      // Compute vertical gradient
-      const dr = Math.abs(data[idx] - data[belowIdx]);
-      const dg = Math.abs(data[idx + 1] - data[belowIdx + 1]);
-      const db = Math.abs(data[idx + 2] - data[belowIdx + 2]);
-      const gradient = (dr + dg + db) / 3;
-
-      if (gradient > threshold) {
-        colSum += gradient;
-      }
-    }
-
-    // Also check horizontal gradient
-    if (x < width - 1) {
-      for (let y = 0; y < height; y++) {
-        const idx = (y * width + x) * 4;
-        const nextIdx = idx + 4;
-
-        const dr = Math.abs(data[idx] - data[nextIdx]);
-        const dg = Math.abs(data[idx + 1] - data[nextIdx + 1]);
-        const db = Math.abs(data[idx + 2] - data[nextIdx + 2]);
-        const gradient = (dr + dg + db) / 3;
-
-        if (gradient > threshold) {
-          colSum += gradient;
-        }
-      }
-    }
-
-    projection[x] = colSum;
-  }
-
-  return projection;
-}
-
-/**
- * Compute FFT magnitude spectrum using DFT (simplified for browser)
- * Returns magnitude spectrum (only positive frequencies)
- */
-function computeFFT(signal: number[]): number[] {
-  const N = signal.length;
-  const spectrum = new Array(Math.floor(N / 2)).fill(0);
-
-  // Remove DC component (mean)
-  const mean = signal.reduce((a, b) => a + b, 0) / N;
-  const centered = signal.map((v) => v - mean);
-
-  // Apply Hanning window to reduce spectral leakage
-  const windowed = centered.map((v, i) => v * (0.5 - 0.5 * Math.cos((2 * Math.PI * i) / (N - 1))));
-
-  // DFT computation (simplified, not optimized FFT)
-  for (let k = 1; k < spectrum.length; k++) {
-    let realSum = 0;
-    let imagSum = 0;
-
-    for (let n = 0; n < N; n++) {
-      const angle = (2 * Math.PI * k * n) / N;
-      realSum += windowed[n] * Math.cos(angle);
-      imagSum -= windowed[n] * Math.sin(angle);
-    }
-
-    spectrum[k] = Math.sqrt(realSum * realSum + imagSum * imagSum);
-  }
-
-  return spectrum;
-}
-
-/**
- * Find the dominant period from FFT spectrum
- */
-function findDominantPeriod(
-  spectrum: number[],
-  signalLength: number,
-  minCellSize: number,
-  maxCells: number
-): { period: number; confidence: number } {
-  const minFreqIndex = Math.floor(signalLength / (signalLength / 2)); // At least 2 cells
-  const maxFreqIndex = Math.min(
-    Math.floor(signalLength / minCellSize),
-    spectrum.length - 1
+  // Return mode (most common color) or average
+  const avg = samples.reduce(
+    (acc, s) => ({ r: acc.r + s.r, g: acc.g + s.g, b: acc.b + s.b, a: acc.a + s.a }),
+    { r: 0, g: 0, b: 0, a: 0 }
   );
 
-  // Limit by max cells
-  const effectiveMinFreqIndex = Math.max(minFreqIndex, 2);
-  const effectiveMaxFreqIndex = Math.min(maxFreqIndex, maxCells);
+  const len = samples.length || 1;
+  return {
+    r: Math.round(avg.r / len),
+    g: Math.round(avg.g / len),
+    b: Math.round(avg.b / len),
+    a: Math.round(avg.a / len),
+  };
+}
 
-  let maxMagnitude = 0;
-  let dominantFreqIndex = effectiveMinFreqIndex;
-
-  // Find peak in valid frequency range
-  for (let k = effectiveMinFreqIndex; k <= effectiveMaxFreqIndex; k++) {
-    if (spectrum[k] > maxMagnitude) {
-      maxMagnitude = spectrum[k];
-      dominantFreqIndex = k;
+function getCornerPositions(startX: number, startY: number, size: number): [number, number][] {
+  const positions: [number, number][] = [];
+  for (let y = startY; y < startY + size; y++) {
+    for (let x = startX; x < startX + size; x++) {
+      positions.push([x, y]);
     }
   }
-
-  // Period = signal length / frequency index
-  const period = signalLength / dominantFreqIndex;
-
-  // Confidence: ratio of peak to average (excluding DC)
-  const avgMagnitude =
-    spectrum.slice(effectiveMinFreqIndex, effectiveMaxFreqIndex + 1).reduce((a, b) => a + b, 0) /
-    (effectiveMaxFreqIndex - effectiveMinFreqIndex + 1);
-
-  const confidence = avgMagnitude > 0 ? Math.min(1, maxMagnitude / (avgMagnitude * 3)) : 0;
-
-  return { period, confidence };
+  return positions;
 }
 
 /**
- * Compute phase of the dominant frequency to find offset
+ * Compute emptiness projection - how "empty" (background-like) each row/col is
+ * Returns values 0-1, where 1 = completely empty (background)
  */
-function computePhase(signal: number[], period: number): number {
-  const N = signal.length;
-  const k = N / period; // frequency index
+function computeEmptinessProjection(
+  data: Uint8ClampedArray,
+  width: number,
+  height: number,
+  bgColor: { r: number; g: number; b: number; a: number },
+  sensitivity: number,
+  direction: 'row' | 'col'
+): number[] {
+  const threshold = 30 + (1 - sensitivity) * 50; // Color distance threshold
+  const alphaThreshold = 30;
 
-  let realSum = 0;
-  let imagSum = 0;
+  const size = direction === 'row' ? height : width;
+  const innerSize = direction === 'row' ? width : height;
+  const projection = new Array(size).fill(0);
 
-  for (let n = 0; n < N; n++) {
-    const angle = (2 * Math.PI * k * n) / N;
-    realSum += signal[n] * Math.cos(angle);
-    imagSum -= signal[n] * Math.sin(angle);
+  for (let i = 0; i < size; i++) {
+    let emptyCount = 0;
+
+    for (let j = 0; j < innerSize; j++) {
+      const x = direction === 'row' ? j : i;
+      const y = direction === 'row' ? i : j;
+      const idx = (y * width + x) * 4;
+
+      const r = data[idx];
+      const g = data[idx + 1];
+      const b = data[idx + 2];
+      const a = data[idx + 3];
+
+      // Check if pixel is background-like
+      const colorDist = Math.sqrt(
+        Math.pow(r - bgColor.r, 2) +
+        Math.pow(g - bgColor.g, 2) +
+        Math.pow(b - bgColor.b, 2)
+      );
+
+      const isTransparent = a < alphaThreshold;
+      const isBackgroundColor = colorDist < threshold;
+
+      if (isTransparent || isBackgroundColor) {
+        emptyCount++;
+      }
+    }
+
+    projection[i] = emptyCount / innerSize;
   }
 
-  return Math.atan2(imagSum, realSum);
+  return projection;
+}
+
+/**
+ * Find separator lines (rows/cols that are mostly empty)
+ */
+function findSeparators(projection: number[], minCellSize: number, totalSize: number): number[] {
+  const separators: number[] = [];
+  const threshold = 0.7; // At least 70% empty to be a separator
+
+  // Smooth the projection
+  const smoothed = smoothArray(projection, 3);
+
+  // Find runs of high emptiness
+  let inSeparator = false;
+  let sepStart = 0;
+
+  for (let i = 0; i < smoothed.length; i++) {
+    if (smoothed[i] >= threshold) {
+      if (!inSeparator) {
+        inSeparator = true;
+        sepStart = i;
+      }
+    } else {
+      if (inSeparator) {
+        // End of separator - take middle position
+        const sepMiddle = Math.floor((sepStart + i) / 2);
+
+        // Check minimum distance from last separator
+        if (separators.length === 0 || sepMiddle - separators[separators.length - 1] >= minCellSize) {
+          separators.push(sepMiddle);
+        }
+        inSeparator = false;
+      }
+    }
+  }
+
+  // Handle end separator
+  if (inSeparator) {
+    const sepMiddle = Math.floor((sepStart + smoothed.length) / 2);
+    if (separators.length === 0 || sepMiddle - separators[separators.length - 1] >= minCellSize) {
+      separators.push(sepMiddle);
+    }
+  }
+
+  // If no separators found, add boundaries
+  if (separators.length === 0) {
+    separators.push(0, totalSize);
+  } else {
+    // Ensure we have start and end
+    if (separators[0] > minCellSize) {
+      separators.unshift(0);
+    }
+    if (totalSize - separators[separators.length - 1] > minCellSize) {
+      separators.push(totalSize);
+    }
+  }
+
+  return separators;
+}
+
+/**
+ * Smooth array with moving average
+ */
+function smoothArray(arr: number[], windowSize: number): number[] {
+  const result = new Array(arr.length);
+  const halfWindow = Math.floor(windowSize / 2);
+
+  for (let i = 0; i < arr.length; i++) {
+    let sum = 0;
+    let count = 0;
+
+    for (let j = Math.max(0, i - halfWindow); j <= Math.min(arr.length - 1, i + halfWindow); j++) {
+      sum += arr[j];
+      count++;
+    }
+
+    result[i] = sum / count;
+  }
+
+  return result;
+}
+
+/**
+ * Compute autocorrelation to find periodicity
+ */
+function computeAutocorrelation(signal: number[]): number[] {
+  const N = signal.length;
+  const maxLag = Math.floor(N / 2);
+  const autocorr = new Array(maxLag).fill(0);
+
+  // Remove mean
+  const mean = signal.reduce((a, b) => a + b, 0) / N;
+  const centered = signal.map(v => v - mean);
+
+  // Compute autocorrelation for different lags
+  for (let lag = 0; lag < maxLag; lag++) {
+    let sum = 0;
+    for (let i = 0; i < N - lag; i++) {
+      sum += centered[i] * centered[i + lag];
+    }
+    autocorr[lag] = sum / (N - lag);
+  }
+
+  // Normalize
+  const maxVal = Math.max(...autocorr.map(Math.abs));
+  if (maxVal > 0) {
+    for (let i = 0; i < autocorr.length; i++) {
+      autocorr[i] /= maxVal;
+    }
+  }
+
+  return autocorr;
+}
+
+/**
+ * Find period from autocorrelation peaks
+ */
+function findPeriodFromAutocorrelation(
+  autocorr: number[],
+  minPeriod: number,
+  maxPeriod: number
+): { period: number; confidence: number } {
+  // Find peaks in autocorrelation (excluding lag 0)
+  const peaks: Array<{ lag: number; value: number }> = [];
+
+  for (let i = Math.max(1, minPeriod); i < Math.min(autocorr.length - 1, maxPeriod); i++) {
+    if (autocorr[i] > autocorr[i - 1] && autocorr[i] > autocorr[i + 1] && autocorr[i] > 0.1) {
+      peaks.push({ lag: i, value: autocorr[i] });
+    }
+  }
+
+  if (peaks.length === 0) {
+    return { period: Math.floor((minPeriod + maxPeriod) / 2), confidence: 0 };
+  }
+
+  // Sort by value and take the best one within valid range
+  peaks.sort((a, b) => b.value - a.value);
+
+  const bestPeak = peaks[0];
+  return {
+    period: bestPeak.lag,
+    confidence: bestPeak.value,
+  };
+}
+
+/**
+ * Find first content (non-empty) position
+ */
+function findFirstContent(projection: number[], threshold: number): number {
+  for (let i = 0; i < projection.length; i++) {
+    if (projection[i] < threshold) {
+      return Math.max(0, i - 1);
+    }
+  }
+  return 0;
 }
 
 /**
@@ -327,7 +439,6 @@ export function generateFFTCells(
       const x = offsetX + col * cellWidth;
       const y = offsetY + row * cellHeight;
 
-      // Ensure cell is within image bounds
       const actualWidth = Math.min(cellWidth, imageWidth - x);
       const actualHeight = Math.min(cellHeight, imageHeight - y);
 

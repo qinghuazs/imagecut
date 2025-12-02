@@ -1,6 +1,6 @@
 /**
- * PSO-based Grid Detection Algorithm
- * Uses Particle Swarm Optimization to find optimal grid parameters
+ * PSO-based Grid Detection Algorithm (Improved)
+ * Uses Particle Swarm Optimization with emptiness-based fitness function
  */
 
 export interface PSODetectionResult {
@@ -19,6 +19,10 @@ export interface PSODetectionResult {
     convergenceHistory: number[];
     bestParticle: Particle;
   };
+  analysis: {
+    rowProjection: number[];
+    colProjection: number[];
+  };
 }
 
 export interface PSOOptions {
@@ -30,6 +34,7 @@ export interface PSOOptions {
   inertiaWeight?: number;
   cognitiveWeight?: number;
   socialWeight?: number;
+  sensitivity?: number;
   onProgress?: (iteration: number, bestFitness: number) => void;
 }
 
@@ -43,8 +48,9 @@ interface Particle {
 interface ImageAnalysisData {
   width: number;
   height: number;
-  edgeMap: number[][];
-  backgroundMask: boolean[][];
+  rowProjection: number[]; // Emptiness per row (0-1)
+  colProjection: number[]; // Emptiness per col (0-1)
+  bgColor: { r: number; g: number; b: number; a: number };
 }
 
 /**
@@ -63,6 +69,7 @@ export async function detectGridWithPSO(
     inertiaWeight = 0.7,
     cognitiveWeight = 1.5,
     socialWeight = 1.5,
+    sensitivity = 0.1,
     onProgress,
   } = options;
 
@@ -75,19 +82,60 @@ export async function detectGridWithPSO(
   ctx.drawImage(img, 0, 0);
 
   const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-  const analysisData = analyzeImage(imageData);
+  const analysisData = analyzeImage(imageData, sensitivity);
 
   // Define search bounds
   const bounds = {
     rows: { min: 1, max: Math.min(maxRows, Math.floor(analysisData.height / minCellSize)) },
     cols: { min: 1, max: Math.min(maxCols, Math.floor(analysisData.width / minCellSize)) },
-    offsetX: { min: 0, max: Math.floor(analysisData.width * 0.3) },
-    offsetY: { min: 0, max: Math.floor(analysisData.height * 0.3) },
+    offsetX: { min: 0, max: Math.floor(analysisData.width * 0.2) },
+    offsetY: { min: 0, max: Math.floor(analysisData.height * 0.2) },
   };
 
-  // Initialize particles
+  // Initialize particles with diverse starting points
   const particles: Particle[] = [];
-  for (let i = 0; i < particleCount; i++) {
+
+  // Add some particles based on detected separators
+  const rowSeparators = findSeparatorPositions(analysisData.rowProjection, minCellSize);
+  const colSeparators = findSeparatorPositions(analysisData.colProjection, minCellSize);
+
+  // Create initial particles based on separator hints
+  if (rowSeparators.length >= 2 && colSeparators.length >= 2) {
+    const hintRows = rowSeparators.length - 1;
+    const hintCols = colSeparators.length - 1;
+    const hintOffsetX = colSeparators[0];
+    const hintOffsetY = rowSeparators[0];
+
+    // Add particle with hints
+    const hintPosition = [hintRows, hintCols, hintOffsetX, hintOffsetY];
+    const hintFitness = evaluateFitness(hintPosition, analysisData, minCellSize);
+    particles.push({
+      position: hintPosition,
+      velocity: [0, 0, 0, 0],
+      bestPosition: [...hintPosition],
+      bestFitness: hintFitness,
+    });
+
+    // Add variations around the hint
+    for (let i = 0; i < 5; i++) {
+      const varPosition = [
+        Math.max(bounds.rows.min, Math.min(bounds.rows.max, hintRows + randomInt(-2, 2))),
+        Math.max(bounds.cols.min, Math.min(bounds.cols.max, hintCols + randomInt(-2, 2))),
+        Math.max(bounds.offsetX.min, Math.min(bounds.offsetX.max, hintOffsetX + randomInt(-10, 10))),
+        Math.max(bounds.offsetY.min, Math.min(bounds.offsetY.max, hintOffsetY + randomInt(-10, 10))),
+      ];
+      const varFitness = evaluateFitness(varPosition, analysisData, minCellSize);
+      particles.push({
+        position: varPosition,
+        velocity: [0, 0, 0, 0],
+        bestPosition: [...varPosition],
+        bestFitness: varFitness,
+      });
+    }
+  }
+
+  // Fill remaining particles randomly
+  while (particles.length < particleCount) {
     const position = [
       randomInt(bounds.rows.min, bounds.rows.max),
       randomInt(bounds.cols.min, bounds.cols.max),
@@ -117,6 +165,9 @@ export async function detectGridWithPSO(
 
   // PSO main loop
   for (let iter = 0; iter < maxIterations; iter++) {
+    // Adaptive inertia weight (decreases over time)
+    const w = inertiaWeight * (1 - iter / maxIterations * 0.5);
+
     for (const particle of particles) {
       // Update velocity
       for (let d = 0; d < 4; d++) {
@@ -124,12 +175,12 @@ export async function detectGridWithPSO(
         const r2 = Math.random();
 
         particle.velocity[d] =
-          inertiaWeight * particle.velocity[d] +
+          w * particle.velocity[d] +
           cognitiveWeight * r1 * (particle.bestPosition[d] - particle.position[d]) +
           socialWeight * r2 * (globalBest.bestPosition[d] - particle.position[d]);
 
-        // Clamp velocity
-        const maxVel = d < 2 ? 2 : 10;
+        // Clamp velocity (smaller for row/col, larger for offset)
+        const maxVel = d < 2 ? 1.5 : 8;
         particle.velocity[d] = Math.max(-maxVel, Math.min(maxVel, particle.velocity[d]));
       }
 
@@ -169,7 +220,7 @@ export async function detectGridWithPSO(
     onProgress?.(iter + 1, globalBest.bestFitness);
 
     // Early termination if converged
-    if (iter > 10 && convergenceHistory.slice(-5).every((v) => Math.abs(v - globalBest.bestFitness) < 0.001)) {
+    if (iter > 15 && convergenceHistory.slice(-8).every((v) => Math.abs(v - globalBest.bestFitness) < 0.01)) {
       break;
     }
   }
@@ -195,6 +246,10 @@ export async function detectGridWithPSO(
       convergenceHistory,
       bestParticle: globalBest,
     },
+    analysis: {
+      rowProjection: analysisData.rowProjection,
+      colProjection: analysisData.colProjection,
+    },
   };
 }
 
@@ -212,105 +267,203 @@ function loadImage(url: string): Promise<HTMLImageElement> {
 }
 
 /**
- * Analyze image to create edge map and background mask
+ * Analyze image to create emptiness projections
  */
-function analyzeImage(imageData: ImageData): ImageAnalysisData {
+function analyzeImage(imageData: ImageData, sensitivity: number): ImageAnalysisData {
   const { data, width, height } = imageData;
 
   // Detect background color
   const bgColor = detectBackgroundColor(data, width, height);
 
-  // Create edge map and background mask
-  const edgeMap: number[][] = [];
-  const backgroundMask: boolean[][] = [];
+  // Compute emptiness projections
+  const rowProjection = computeEmptinessProjection(data, width, height, bgColor, sensitivity, 'row');
+  const colProjection = computeEmptinessProjection(data, width, height, bgColor, sensitivity, 'col');
 
-  for (let y = 0; y < height; y++) {
-    edgeMap[y] = [];
-    backgroundMask[y] = [];
-
-    for (let x = 0; x < width; x++) {
-      const idx = (y * width + x) * 4;
-      const r = data[idx];
-      const g = data[idx + 1];
-      const b = data[idx + 2];
-      const a = data[idx + 3];
-
-      // Check if background
-      const colorDist = Math.sqrt(
-        Math.pow(r - bgColor.r, 2) + Math.pow(g - bgColor.g, 2) + Math.pow(b - bgColor.b, 2)
-      );
-      backgroundMask[y][x] = a < 30 || colorDist < 30;
-
-      // Compute edge magnitude
-      let edge = 0;
-      if (x > 0 && x < width - 1 && y > 0 && y < height - 1) {
-        const neighbors = [
-          [(y - 1) * width + x, 1],
-          [(y + 1) * width + x, 1],
-          [y * width + (x - 1), 1],
-          [y * width + (x + 1), 1],
-        ] as const;
-
-        for (const [nIdx] of neighbors) {
-          const nr = data[nIdx * 4];
-          const ng = data[nIdx * 4 + 1];
-          const nb = data[nIdx * 4 + 2];
-
-          edge += Math.abs(r - nr) + Math.abs(g - ng) + Math.abs(b - nb);
-        }
-        edge /= 4 * 3;
-      }
-
-      edgeMap[y][x] = edge;
-    }
-  }
-
-  return { width, height, edgeMap, backgroundMask };
+  return { width, height, rowProjection, colProjection, bgColor };
 }
 
 /**
- * Detect background color from image corners and edges
+ * Detect background color from image corners
  */
 function detectBackgroundColor(
   data: Uint8ClampedArray,
   width: number,
   height: number
-): { r: number; g: number; b: number } {
-  const samples: Array<{ r: number; g: number; b: number }> = [];
+): { r: number; g: number; b: number; a: number } {
+  const samples: Array<{ r: number; g: number; b: number; a: number }> = [];
 
-  // Sample corners and edges
-  const samplePoints = [
-    [0, 0],
-    [width - 1, 0],
-    [0, height - 1],
-    [width - 1, height - 1],
-    [Math.floor(width / 2), 0],
-    [Math.floor(width / 2), height - 1],
-    [0, Math.floor(height / 2)],
-    [width - 1, Math.floor(height / 2)],
+  // Sample corners
+  const sampleSize = 5;
+  const corners = [
+    { startX: 0, startY: 0 },
+    { startX: width - sampleSize, startY: 0 },
+    { startX: 0, startY: height - sampleSize },
+    { startX: width - sampleSize, startY: height - sampleSize },
   ];
 
-  for (const [x, y] of samplePoints) {
-    const idx = (y * width + x) * 4;
-    samples.push({ r: data[idx], g: data[idx + 1], b: data[idx + 2] });
+  for (const corner of corners) {
+    for (let dy = 0; dy < sampleSize; dy++) {
+      for (let dx = 0; dx < sampleSize; dx++) {
+        const x = corner.startX + dx;
+        const y = corner.startY + dy;
+        if (x >= 0 && x < width && y >= 0 && y < height) {
+          const idx = (y * width + x) * 4;
+          samples.push({
+            r: data[idx],
+            g: data[idx + 1],
+            b: data[idx + 2],
+            a: data[idx + 3],
+          });
+        }
+      }
+    }
   }
 
-  // Return average
   const avg = samples.reduce(
-    (acc, s) => ({ r: acc.r + s.r, g: acc.g + s.g, b: acc.b + s.b }),
-    { r: 0, g: 0, b: 0 }
+    (acc, s) => ({ r: acc.r + s.r, g: acc.g + s.g, b: acc.b + s.b, a: acc.a + s.a }),
+    { r: 0, g: 0, b: 0, a: 0 }
   );
 
+  const len = samples.length || 1;
   return {
-    r: Math.round(avg.r / samples.length),
-    g: Math.round(avg.g / samples.length),
-    b: Math.round(avg.b / samples.length),
+    r: Math.round(avg.r / len),
+    g: Math.round(avg.g / len),
+    b: Math.round(avg.b / len),
+    a: Math.round(avg.a / len),
   };
 }
 
 /**
+ * Compute emptiness projection - how "empty" (background-like) each row/col is
+ * Returns values 0-1, where 1 = completely empty (background)
+ */
+function computeEmptinessProjection(
+  data: Uint8ClampedArray,
+  width: number,
+  height: number,
+  bgColor: { r: number; g: number; b: number; a: number },
+  sensitivity: number,
+  direction: 'row' | 'col'
+): number[] {
+  const threshold = 30 + (1 - sensitivity) * 50;
+  const alphaThreshold = 30;
+
+  const size = direction === 'row' ? height : width;
+  const innerSize = direction === 'row' ? width : height;
+  const projection = new Array(size).fill(0);
+
+  for (let i = 0; i < size; i++) {
+    let emptyCount = 0;
+
+    for (let j = 0; j < innerSize; j++) {
+      const x = direction === 'row' ? j : i;
+      const y = direction === 'row' ? i : j;
+      const idx = (y * width + x) * 4;
+
+      const r = data[idx];
+      const g = data[idx + 1];
+      const b = data[idx + 2];
+      const a = data[idx + 3];
+
+      const colorDist = Math.sqrt(
+        Math.pow(r - bgColor.r, 2) +
+        Math.pow(g - bgColor.g, 2) +
+        Math.pow(b - bgColor.b, 2)
+      );
+
+      const isTransparent = a < alphaThreshold;
+      const isBackgroundColor = colorDist < threshold;
+
+      if (isTransparent || isBackgroundColor) {
+        emptyCount++;
+      }
+    }
+
+    projection[i] = emptyCount / innerSize;
+  }
+
+  return projection;
+}
+
+/**
+ * Find separator positions from emptiness projection
+ */
+function findSeparatorPositions(projection: number[], minCellSize: number): number[] {
+  const separators: number[] = [];
+  const threshold = 0.6; // At least 60% empty to be a separator
+
+  // Smooth the projection
+  const smoothed = smoothArray(projection, 3);
+
+  // Find runs of high emptiness
+  let inSeparator = false;
+  let sepStart = 0;
+
+  for (let i = 0; i < smoothed.length; i++) {
+    if (smoothed[i] >= threshold) {
+      if (!inSeparator) {
+        inSeparator = true;
+        sepStart = i;
+      }
+    } else {
+      if (inSeparator) {
+        const sepMiddle = Math.floor((sepStart + i) / 2);
+        if (separators.length === 0 || sepMiddle - separators[separators.length - 1] >= minCellSize) {
+          separators.push(sepMiddle);
+        }
+        inSeparator = false;
+      }
+    }
+  }
+
+  // Handle end separator
+  if (inSeparator) {
+    const sepMiddle = Math.floor((sepStart + smoothed.length) / 2);
+    if (separators.length === 0 || sepMiddle - separators[separators.length - 1] >= minCellSize) {
+      separators.push(sepMiddle);
+    }
+  }
+
+  // Add boundaries if needed
+  if (separators.length === 0) {
+    separators.push(0, projection.length);
+  } else {
+    if (separators[0] > minCellSize) {
+      separators.unshift(0);
+    }
+    if (projection.length - separators[separators.length - 1] > minCellSize) {
+      separators.push(projection.length);
+    }
+  }
+
+  return separators;
+}
+
+/**
+ * Smooth array with moving average
+ */
+function smoothArray(arr: number[], windowSize: number): number[] {
+  const result = new Array(arr.length);
+  const halfWindow = Math.floor(windowSize / 2);
+
+  for (let i = 0; i < arr.length; i++) {
+    let sum = 0;
+    let count = 0;
+
+    for (let j = Math.max(0, i - halfWindow); j <= Math.min(arr.length - 1, i + halfWindow); j++) {
+      sum += arr[j];
+      count++;
+    }
+
+    result[i] = sum / count;
+  }
+
+  return result;
+}
+
+/**
  * Evaluate fitness of a grid configuration
- * Higher is better
+ * Higher is better - based on grid lines falling on empty (separator) regions
  */
 function evaluateFitness(
   position: number[],
@@ -318,7 +471,7 @@ function evaluateFitness(
   minCellSize: number
 ): number {
   const [rows, cols, offsetX, offsetY] = position;
-  const { width, height, edgeMap, backgroundMask } = analysisData;
+  const { width, height, rowProjection, colProjection } = analysisData;
 
   // Calculate cell dimensions
   const cellWidth = Math.floor((width - offsetX) / cols);
@@ -331,85 +484,106 @@ function evaluateFitness(
 
   let fitness = 0;
 
-  // 1. Edge alignment score: edges should align with grid boundaries
-  let edgeAlignmentScore = 0;
-  let edgeSampleCount = 0;
+  // 1. Separator line score - grid lines should fall on empty/background regions
+  let separatorScore = 0;
+  let lineCount = 0;
 
-  // Check horizontal grid lines
+  // Score horizontal grid lines (based on row emptiness)
   for (let row = 0; row <= rows; row++) {
-    const y = offsetY + row * cellHeight;
+    const y = Math.round(offsetY + row * cellHeight);
     if (y >= 0 && y < height) {
-      for (let x = offsetX; x < Math.min(offsetX + cols * cellWidth, width); x++) {
-        edgeAlignmentScore += edgeMap[y]?.[x] ?? 0;
-        edgeSampleCount++;
-      }
+      // Check emptiness around this line
+      const lineEmptiness = getLineEmptiness(rowProjection, y, 2);
+      separatorScore += lineEmptiness;
+      lineCount++;
     }
   }
 
-  // Check vertical grid lines
+  // Score vertical grid lines (based on column emptiness)
   for (let col = 0; col <= cols; col++) {
-    const x = offsetX + col * cellWidth;
+    const x = Math.round(offsetX + col * cellWidth);
     if (x >= 0 && x < width) {
-      for (let y = offsetY; y < Math.min(offsetY + rows * cellHeight, height); y++) {
-        edgeAlignmentScore += edgeMap[y]?.[x] ?? 0;
-        edgeSampleCount++;
-      }
+      const lineEmptiness = getLineEmptiness(colProjection, x, 2);
+      separatorScore += lineEmptiness;
+      lineCount++;
     }
   }
 
-  if (edgeSampleCount > 0) {
-    fitness += (edgeAlignmentScore / edgeSampleCount) * 2;
+  if (lineCount > 0) {
+    fitness += (separatorScore / lineCount) * 100;
   }
 
-  // 2. Cell content consistency: cells should have similar content patterns
-  let contentConsistencyScore = 0;
-  const cellContentValues: number[] = [];
+  // 2. Cell content score - cells should have content (not all empty)
+  let contentScore = 0;
+  let cellCount = 0;
 
   for (let row = 0; row < rows; row++) {
     for (let col = 0; col < cols; col++) {
-      const cellX = offsetX + col * cellWidth;
-      const cellY = offsetY + row * cellHeight;
+      const cellStartY = offsetY + row * cellHeight;
+      const cellEndY = Math.min(cellStartY + cellHeight, height);
 
+      // Calculate average content (non-empty) in cell
       let cellContent = 0;
       let sampleCount = 0;
 
-      // Sample cell center region
-      const margin = Math.floor(Math.min(cellWidth, cellHeight) * 0.2);
-      for (let y = cellY + margin; y < cellY + cellHeight - margin && y < height; y++) {
-        for (let x = cellX + margin; x < cellX + cellWidth - margin && x < width; x++) {
-          if (!backgroundMask[y]?.[x]) {
-            cellContent++;
-          }
+      // Sample center of cell (avoid edges)
+      const marginY = Math.floor(cellHeight * 0.15);
+
+      for (let y = cellStartY + marginY; y < cellEndY - marginY; y++) {
+        if (y >= 0 && y < height) {
+          cellContent += (1 - rowProjection[y]);
           sampleCount++;
         }
       }
 
       if (sampleCount > 0) {
-        cellContentValues.push(cellContent / sampleCount);
+        contentScore += cellContent / sampleCount;
+        cellCount++;
       }
     }
   }
 
-  // Calculate variance of cell content (lower variance = more consistent)
-  if (cellContentValues.length > 1) {
-    const mean = cellContentValues.reduce((a, b) => a + b, 0) / cellContentValues.length;
-    const variance = cellContentValues.reduce((a, b) => a + Math.pow(b - mean, 2), 0) / cellContentValues.length;
-    contentConsistencyScore = 1 / (1 + variance * 10);
-    fitness += contentConsistencyScore * 50;
+  if (cellCount > 0) {
+    fitness += (contentScore / cellCount) * 30;
   }
 
-  // 3. Coverage score: grid should cover content area well
+  // 3. Coverage score - grid should cover most of the image
   const gridRight = offsetX + cols * cellWidth;
   const gridBottom = offsetY + rows * cellHeight;
   const coverageX = Math.min(gridRight, width) / width;
   const coverageY = Math.min(gridBottom, height) / height;
-  fitness += (coverageX + coverageY) * 10;
+  fitness += (coverageX + coverageY) * 15;
 
-  // 4. Offset penalty: prefer smaller offsets
-  const offsetPenalty = (offsetX / width + offsetY / height) * 5;
+  // 4. Regularity bonus - prefer uniform cell sizes
+  const aspectRatio = cellWidth / cellHeight;
+  const aspectPenalty = Math.abs(aspectRatio - 1) * 5; // Prefer square cells
+  if (aspectRatio > 0.3 && aspectRatio < 3) {
+    fitness += 10;
+  }
+  fitness -= Math.min(aspectPenalty, 10);
+
+  // 5. Small offset preference
+  const offsetPenalty = (offsetX / width + offsetY / height) * 8;
   fitness -= offsetPenalty;
 
   return Math.max(0, fitness);
+}
+
+/**
+ * Get average emptiness around a line position
+ */
+function getLineEmptiness(projection: number[], position: number, radius: number): number {
+  let sum = 0;
+  let count = 0;
+
+  for (let i = position - radius; i <= position + radius; i++) {
+    if (i >= 0 && i < projection.length) {
+      sum += projection[i];
+      count++;
+    }
+  }
+
+  return count > 0 ? sum / count : 0;
 }
 
 /**
@@ -435,7 +609,6 @@ export function generatePSOCells(
       const x = offsetX + col * cellWidth;
       const y = offsetY + row * cellHeight;
 
-      // Ensure cell is within image bounds
       const actualWidth = Math.min(cellWidth, imageWidth - x);
       const actualHeight = Math.min(cellHeight, imageHeight - y);
 
