@@ -89,6 +89,13 @@ export default {
     clickToPreview: '点击预览',
   },
 
+  // Preview Canvas
+  preview: {
+    dragBlueLines: '拖动蓝线调整网格',
+    dragRedLines: '拖动红线调整偏移',
+    gridLines: '网格线',
+  },
+
   // Footer
   footer: {
     privacy: '所有处理均在浏览器本地完成，不会上传任何图片到服务器。',

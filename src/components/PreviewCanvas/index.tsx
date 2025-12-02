@@ -4,6 +4,9 @@ import {
   generateSlicesFromBoundaries,
   generateSlicesFromConfig,
 } from '../../utils/imageProcessor';
+import Ruler, { RULER_SIZE } from '../Ruler';
+import { useTheme } from '../../theme';
+import { useI18n } from '../../i18n';
 
 interface PreviewCanvasProps {
   imageUrl: string;
@@ -35,6 +38,8 @@ export default function PreviewCanvas({
 }: PreviewCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const { isDark } = useTheme();
+  const { t } = useI18n();
   const [scale, setScale] = useState(1);
   const [isDragging, setIsDragging] = useState(false);
   const [dragType, setDragType] = useState<DragType>('none');
@@ -394,94 +399,141 @@ export default function PreviewCanvas({
 
   return (
     <div ref={containerRef} className="w-full flex flex-col items-center gap-2">
+      {/* Ruler container with canvas */}
       <div
-        className="relative border border-gray-200 rounded-lg shadow-sm"
-        style={{ width: canvasSize.width || '100%', height: canvasSize.height || 'auto' }}
+        className={`relative border rounded-lg shadow-sm overflow-hidden ${isDark ? 'border-gray-600 bg-gray-800' : 'border-gray-200 bg-white'}`}
+        style={{
+          width: (canvasSize.width || 0) + RULER_SIZE,
+          height: (canvasSize.height || 0) + RULER_SIZE,
+        }}
       >
-        <canvas
-          ref={canvasRef}
-          className="block w-full h-full rounded-lg"
-          onMouseMove={handleMouseMove}
-          onMouseDown={handleMouseDown}
-          onMouseUp={handleMouseUp}
-          onMouseLeave={handleMouseLeave}
-          style={{ touchAction: 'none' }}
-        />
-        {/* Draggable boundary lines overlay */}
-        {hasBoundaries && rowBoundaries && colBoundaries && (
-          <div className="absolute inset-0" style={{ cursor: draggingLine ? 'grabbing' : 'default' }}>
-            {/* Horizontal lines (row boundaries) */}
-            {rowBoundaries.map((value, idx) => {
-              const top = value * scale;
-              return (
-                <div
-                  key={`row-line-${idx}`}
-                  className="absolute left-0 right-0"
-                  style={{ top: top - 1 }}
-                >
-                  <div
-                    className="border-t-2 border-blue-400/70"
-                    onMouseDown={(e) => {
-                      e.preventDefault();
-                      if (!canvasRef.current) return;
-                      const rect = canvasRef.current.getBoundingClientRect();
-                      setDraggingLine({ axis: 'row', index: idx, rect });
-                    }}
-                    style={{ cursor: 'ns-resize' }}
-                  >
-                    <span
-                      className="absolute left-1/2 -top-2 w-3 h-3 bg-blue-500 rounded-full"
-                      style={{ transform: 'translate(-50%, -50%)' }}
-                    />
-                  </div>
-                </div>
-              );
-            })}
-            {/* Vertical lines (col boundaries) */}
-            {colBoundaries.map((value, idx) => {
-              const left = value * scale;
-              return (
-                <div
-                  key={`col-line-${idx}`}
-                  className="absolute top-0 bottom-0"
-                  style={{ left: left - 1 }}
-                >
-                  <div
-                    className="border-l-2 border-blue-400/70 h-full"
-                    onMouseDown={(e) => {
-                      e.preventDefault();
-                      if (!canvasRef.current) return;
-                      const rect = canvasRef.current.getBoundingClientRect();
-                      setDraggingLine({ axis: 'col', index: idx, rect });
-                    }}
-                    style={{ cursor: 'ew-resize' }}
-                  >
-                    <span
-                      className="absolute top-1/2 -left-1.5 w-3 h-3 bg-blue-500 rounded-full"
-                      style={{ transform: 'translate(-50%, -50%)' }}
-                    />
-                  </div>
-                </div>
-              );
-            })}
+        {/* Corner square */}
+        <div
+          className={`absolute top-0 left-0 ${isDark ? 'bg-gray-700 border-gray-600' : 'bg-gray-100 border-gray-200'} border-r border-b flex items-center justify-center`}
+          style={{ width: RULER_SIZE, height: RULER_SIZE }}
+        >
+          <span className={`text-[8px] ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>px</span>
+        </div>
+
+        {/* Horizontal ruler (top) */}
+        {canvasSize.width > 0 && (
+          <div className="absolute top-0" style={{ left: RULER_SIZE }}>
+            <Ruler
+              orientation="horizontal"
+              length={canvasSize.width}
+              imageLength={imageSize.width}
+              scale={scale}
+            />
           </div>
         )}
+
+        {/* Vertical ruler (left) */}
+        {canvasSize.height > 0 && (
+          <div className="absolute left-0" style={{ top: RULER_SIZE }}>
+            <Ruler
+              orientation="vertical"
+              length={canvasSize.height}
+              imageLength={imageSize.height}
+              scale={scale}
+            />
+          </div>
+        )}
+
+        {/* Canvas area */}
+        <div
+          className="absolute"
+          style={{
+            top: RULER_SIZE,
+            left: RULER_SIZE,
+            width: canvasSize.width || '100%',
+            height: canvasSize.height || 'auto',
+          }}
+        >
+          <canvas
+            ref={canvasRef}
+            className="block w-full h-full"
+            onMouseMove={handleMouseMove}
+            onMouseDown={handleMouseDown}
+            onMouseUp={handleMouseUp}
+            onMouseLeave={handleMouseLeave}
+            style={{ touchAction: 'none' }}
+          />
+          {/* Draggable boundary lines overlay */}
+          {hasBoundaries && rowBoundaries && colBoundaries && (
+            <div className="absolute inset-0" style={{ cursor: draggingLine ? 'grabbing' : 'default' }}>
+              {/* Horizontal lines (row boundaries) */}
+              {rowBoundaries.map((value, idx) => {
+                const top = value * scale;
+                return (
+                  <div
+                    key={`row-line-${idx}`}
+                    className="absolute left-0 right-0"
+                    style={{ top: top - 1 }}
+                  >
+                    <div
+                      className="border-t-2 border-blue-400/70"
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        if (!canvasRef.current) return;
+                        const rect = canvasRef.current.getBoundingClientRect();
+                        setDraggingLine({ axis: 'row', index: idx, rect });
+                      }}
+                      style={{ cursor: 'ns-resize' }}
+                    >
+                      <span
+                        className="absolute left-1/2 -top-2 w-3 h-3 bg-blue-500 rounded-full"
+                        style={{ transform: 'translate(-50%, -50%)' }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+              {/* Vertical lines (col boundaries) */}
+              {colBoundaries.map((value, idx) => {
+                const left = value * scale;
+                return (
+                  <div
+                    key={`col-line-${idx}`}
+                    className="absolute top-0 bottom-0"
+                    style={{ left: left - 1 }}
+                  >
+                    <div
+                      className="border-l-2 border-blue-400/70 h-full"
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        if (!canvasRef.current) return;
+                        const rect = canvasRef.current.getBoundingClientRect();
+                        setDraggingLine({ axis: 'col', index: idx, rect });
+                      }}
+                      style={{ cursor: 'ew-resize' }}
+                    >
+                      <span
+                        className="absolute top-1/2 -left-1.5 w-3 h-3 bg-blue-500 rounded-full"
+                        style={{ transform: 'translate(-50%, -50%)' }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
       </div>
-      <div className="text-xs text-gray-500 flex items-center gap-4">
+      <div className={`text-xs flex items-center gap-4 ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>
         {hasBoundaries ? (
           <span className="flex items-center gap-1">
             <span className="w-3 h-1 bg-blue-500 inline-block rounded"></span>
-            Drag blue lines to adjust grid
+            {t.preview.dragBlueLines}
           </span>
         ) : (
           <span className="flex items-center gap-1">
             <span className="w-3 h-1 bg-red-500 inline-block rounded"></span>
-            Drag red lines to adjust offset
+            {t.preview.dragRedLines}
           </span>
         )}
         <span className="flex items-center gap-1">
           <span className="w-3 h-1 bg-blue-500 inline-block rounded"></span>
-          Grid lines
+          {t.preview.gridLines}
         </span>
       </div>
     </div>

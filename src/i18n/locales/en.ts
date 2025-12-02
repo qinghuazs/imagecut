@@ -89,6 +89,13 @@ export default {
     clickToPreview: 'Click to preview',
   },
 
+  // Preview Canvas
+  preview: {
+    dragBlueLines: 'Drag blue lines to adjust grid',
+    dragRedLines: 'Drag red lines to adjust offset',
+    gridLines: 'Grid lines',
+  },
+
   // Footer
   footer: {
     privacy: 'All processing is done locally in your browser. No images are uploaded to any server.',
