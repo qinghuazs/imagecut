@@ -257,7 +257,7 @@ export default function FFTModePage() {
   }, [drawPreview]);
 
   return (
-    <div className="min-h-screen bg-gray-100 py-8 px-4">
+    <div className="py-8 px-4">
       <div className="max-w-7xl mx-auto">
         {/* Header */}
         <div className="text-center mb-8">
