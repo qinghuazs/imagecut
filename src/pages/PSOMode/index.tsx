@@ -94,6 +94,185 @@ export default function PSOModePage() {
     }
   };
 
+  // Detect content bounds in a canvas (finds non-transparent or non-background pixels)
+  const detectContentBounds = (ctx: CanvasRenderingContext2D, width: number, height: number) => {
+    const imageData = ctx.getImageData(0, 0, width, height);
+    const data = imageData.data;
+
+    const getPixel = (x: number, y: number) => {
+      const idx = (y * width + x) * 4;
+      return { r: data[idx], g: data[idx + 1], b: data[idx + 2], a: data[idx + 3] };
+    };
+
+    // Sample background from the outermost edge pixels (more reliable)
+    // Use pixels from the very edge rows and columns
+    const edgeSamples: { r: number; g: number; b: number; a: number }[] = [];
+
+    // Sample from top edge
+    for (let x = 0; x < width; x += Math.max(1, Math.floor(width / 20))) {
+      edgeSamples.push(getPixel(x, 0));
+    }
+    // Sample from bottom edge
+    for (let x = 0; x < width; x += Math.max(1, Math.floor(width / 20))) {
+      edgeSamples.push(getPixel(x, height - 1));
+    }
+    // Sample from left edge
+    for (let y = 0; y < height; y += Math.max(1, Math.floor(height / 20))) {
+      edgeSamples.push(getPixel(0, y));
+    }
+    // Sample from right edge
+    for (let y = 0; y < height; y += Math.max(1, Math.floor(height / 20))) {
+      edgeSamples.push(getPixel(width - 1, y));
+    }
+
+    // Find the most common color (mode) among edge samples for better accuracy
+    // Group similar colors together
+    const colorGroups: { color: { r: number; g: number; b: number; a: number }; count: number }[] = [];
+
+    for (const sample of edgeSamples) {
+      let found = false;
+      for (const group of colorGroups) {
+        const diff = Math.abs(sample.r - group.color.r) +
+                     Math.abs(sample.g - group.color.g) +
+                     Math.abs(sample.b - group.color.b);
+        if (diff < 30) {
+          group.count++;
+          found = true;
+          break;
+        }
+      }
+      if (!found) {
+        colorGroups.push({ color: sample, count: 1 });
+      }
+    }
+
+    // Sort by count and get the most common color as background
+    colorGroups.sort((a, b) => b.count - a.count);
+    const bgColor = colorGroups.length > 0 ? colorGroups[0].color : { r: 255, g: 255, b: 255, a: 255 };
+
+    // Determine if background is transparent
+    const bgIsTransparent = bgColor.a < 50;
+
+    const isBackground = (r: number, g: number, b: number, a: number) => {
+      // Transparent pixel is always background
+      if (a < 10) return true;
+
+      // If background is transparent, any non-transparent pixel is content
+      if (bgIsTransparent) return false;
+
+      // Check color similarity to background (RGB difference)
+      const diff = Math.abs(r - bgColor.r) + Math.abs(g - bgColor.g) + Math.abs(b - bgColor.b);
+      return diff < 40; // Slightly tighter tolerance
+    };
+
+    let minX = width, minY = height, maxX = 0, maxY = 0;
+    let hasContent = false;
+
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const idx = (y * width + x) * 4;
+        const r = data[idx], g = data[idx + 1], b = data[idx + 2], a = data[idx + 3];
+
+        if (!isBackground(r, g, b, a)) {
+          hasContent = true;
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+      }
+    }
+
+    if (!hasContent) {
+      return { minX: 0, minY: 0, maxX: width - 1, maxY: height - 1, hasContent: false };
+    }
+
+    return { minX, minY, maxX, maxY, hasContent: true };
+  };
+
+  // Center content in canvas
+  const centerContent = (sourceCanvas: HTMLCanvasElement): HTMLCanvasElement => {
+    const ctx = sourceCanvas.getContext('2d')!;
+    const width = sourceCanvas.width;
+    const height = sourceCanvas.height;
+
+    const bounds = detectContentBounds(ctx, width, height);
+
+    if (!bounds.hasContent) {
+      return sourceCanvas; // Return as-is if no content detected
+    }
+
+    // Add small padding to avoid cutting off anti-aliased edges
+    const padding = 2;
+    const minX = Math.max(0, bounds.minX - padding);
+    const minY = Math.max(0, bounds.minY - padding);
+    const maxX = Math.min(width - 1, bounds.maxX + padding);
+    const maxY = Math.min(height - 1, bounds.maxY + padding);
+
+    const contentWidth = maxX - minX + 1;
+    const contentHeight = maxY - minY + 1;
+
+    // Calculate current center vs target center
+    const currentCenterX = minX + contentWidth / 2;
+    const currentCenterY = minY + contentHeight / 2;
+    const targetCenterX = width / 2;
+    const targetCenterY = height / 2;
+
+    // Check if already centered (within 5px tolerance)
+    const offsetNeededX = Math.abs(currentCenterX - targetCenterX);
+    const offsetNeededY = Math.abs(currentCenterY - targetCenterY);
+
+    if (offsetNeededX < 5 && offsetNeededY < 5) {
+      return sourceCanvas; // Already centered
+    }
+
+    // Create new canvas with same dimensions
+    const centeredCanvas = document.createElement('canvas');
+    centeredCanvas.width = width;
+    centeredCanvas.height = height;
+    const centeredCtx = centeredCanvas.getContext('2d')!;
+
+    // Sample background color from multiple edge points for accuracy
+    const samplePoints = [
+      { x: 0, y: 0 },
+      { x: width - 1, y: 0 },
+      { x: 0, y: height - 1 },
+      { x: width - 1, y: height - 1 },
+    ];
+
+    let bgR = 0, bgG = 0, bgB = 0, bgA = 0;
+    for (const pt of samplePoints) {
+      const imgData = ctx.getImageData(pt.x, pt.y, 1, 1);
+      bgR += imgData.data[0];
+      bgG += imgData.data[1];
+      bgB += imgData.data[2];
+      bgA += imgData.data[3];
+    }
+    bgR = Math.round(bgR / samplePoints.length);
+    bgG = Math.round(bgG / samplePoints.length);
+    bgB = Math.round(bgB / samplePoints.length);
+    bgA = Math.round(bgA / samplePoints.length);
+
+    // Fill background
+    if (bgA > 50) {
+      centeredCtx.fillStyle = `rgb(${bgR}, ${bgG}, ${bgB})`;
+      centeredCtx.fillRect(0, 0, width, height);
+    }
+
+    // Calculate offset to center the content
+    const offsetX = Math.floor((width - contentWidth) / 2);
+    const offsetY = Math.floor((height - contentHeight) / 2);
+
+    // Draw the content centered
+    centeredCtx.drawImage(
+      sourceCanvas,
+      minX, minY, contentWidth, contentHeight,
+      offsetX, offsetY, contentWidth, contentHeight
+    );
+
+    return centeredCanvas;
+  };
+
   const handleSlice = async () => {
     if (!imageUrl || !detection) return;
 
@@ -111,12 +290,13 @@ export default function PSOModePage() {
       const results: SliceResult[] = [];
 
       for (const cell of cells) {
-        const canvas = document.createElement('canvas');
-        canvas.width = cell.width;
-        canvas.height = cell.height;
-        const ctx = canvas.getContext('2d')!;
+        // First, crop the cell
+        const cropCanvas = document.createElement('canvas');
+        cropCanvas.width = cell.width;
+        cropCanvas.height = cell.height;
+        const cropCtx = cropCanvas.getContext('2d')!;
 
-        ctx.drawImage(
+        cropCtx.drawImage(
           img,
           cell.x,
           cell.y,
@@ -128,14 +308,17 @@ export default function PSOModePage() {
           cell.height
         );
 
+        // Center the content
+        const centeredCanvas = centerContent(cropCanvas);
+
         const blob = await new Promise<Blob>((resolve) => {
-          canvas.toBlob((b) => resolve(b!), 'image/png');
+          centeredCanvas.toBlob((b) => resolve(b!), 'image/png');
         });
 
         results.push({
           index: cell.index,
           blob,
-          dataUrl: canvas.toDataURL('image/png'),
+          dataUrl: centeredCanvas.toDataURL('image/png'),
           width: cell.width,
           height: cell.height,
         });
