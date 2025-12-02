@@ -10,7 +10,7 @@ import {
   Col,
   Progress,
   InputNumber,
-  Image,
+  Image as AntImage,
 } from 'antd';
 import {
   LineChartOutlined,
