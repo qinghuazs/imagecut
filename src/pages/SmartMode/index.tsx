@@ -13,13 +13,12 @@ import {
   Switch,
   InputNumber,
   Image,
+  Collapse,
 } from 'antd';
 import {
   ScanOutlined,
   DownloadOutlined,
   ReloadOutlined,
-  EyeOutlined,
-  EyeInvisibleOutlined,
   ZoomInOutlined,
   ScissorOutlined,
 } from '@ant-design/icons';
@@ -107,7 +106,7 @@ export default function SmartModePage() {
   const [isExtractingElements, setIsExtractingElements] = useState(false);
   const [detection, setDetection] = useState<DetectionResult | null>(null);
   const [slices, setSlices] = useState<SliceResult[]>([]);
-  const [showEmpty, setShowEmpty] = useState(true);
+  const [showEmpty] = useState(true);
   const [sensitivity, setSensitivity] = useState(0.1);
   const [elementBoxes, setElementBoxes] = useState<DetectedElement[]>([]);
   const [sliceMode, setSliceMode] = useState<'grid' | 'element' | null>(null);
@@ -788,6 +787,35 @@ export default function SmartModePage() {
               </div>
             </Card>
 
+            {/* Actions */}
+            {detection && (
+              <Card>
+                <Space direction="vertical" className="w-full">
+                  <Button
+                    type="primary"
+                    icon={<ScanOutlined />}
+                    onClick={handleSlice}
+                    loading={isProcessing}
+                    block
+                    size="large"
+                  >
+                    Slice Image
+                  </Button>
+
+                  {slices.length > 0 && sliceMode === 'grid' && (
+                    <Button
+                      icon={<DownloadOutlined />}
+                      onClick={handleDownload}
+                      block
+                      size="large"
+                    >
+                      Download All (ZIP)
+                    </Button>
+                  )}
+                </Space>
+              </Card>
+            )}
+
             <Card title="Element Extraction">
               <Space direction="vertical" className="w-full">
                 <div className="text-xs text-gray-500">
@@ -902,7 +930,14 @@ export default function SmartModePage() {
 
             {/* Manual Adjustments */}
             {detection && (
-              <Card title="Fine-tune" size="small">
+              <Collapse
+                size="small"
+                defaultActiveKey={[]}
+                items={[
+                  {
+                    key: 'fine-tune',
+                    label: 'Fine-tune',
+                    children: (
                 <div className="space-y-3">
                   <div className="grid grid-cols-2 gap-2">
                     <div>
@@ -1057,46 +1092,10 @@ export default function SmartModePage() {
                     </div>
                   )}
                 </div>
-              </Card>
-            )}
-
-            {/* Actions */}
-            {detection && (
-              <Card>
-                <Space direction="vertical" className="w-full">
-                  <div className="flex items-center justify-between mb-2">
-                    <span className="text-sm">Include empty cells</span>
-                    <Switch
-                      checked={showEmpty}
-                      onChange={setShowEmpty}
-                      checkedChildren={<EyeOutlined />}
-                      unCheckedChildren={<EyeInvisibleOutlined />}
-                    />
-                  </div>
-
-                  <Button
-                    type="primary"
-                    icon={<ScanOutlined />}
-                    onClick={handleSlice}
-                    loading={isProcessing}
-                    block
-                    size="large"
-                  >
-                    Slice Image
-                  </Button>
-
-                  {slices.length > 0 && sliceMode === 'grid' && (
-                    <Button
-                      icon={<DownloadOutlined />}
-                      onClick={handleDownload}
-                      block
-                      size="large"
-                    >
-                      Download All (ZIP)
-                    </Button>
-                  )}
-                </Space>
-              </Card>
+                    ),
+                  },
+                ]}
+              />
             )}
 
             {/* Upload new */}
