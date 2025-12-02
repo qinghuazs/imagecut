@@ -1,5 +1,9 @@
 import { useRef, useEffect, useState, useCallback } from 'react';
 import type { GridConfig, ImageSize, SliceInfo } from '../../types';
+import {
+  generateSlicesFromBoundaries,
+  generateSlicesFromConfig,
+} from '../../utils/imageProcessor';
 
 interface PreviewCanvasProps {
   imageUrl: string;
@@ -46,73 +50,12 @@ export default function PreviewCanvas({
   // Check if we have boundary arrays to use
   const hasBoundaries = rowBoundaries && colBoundaries && rowBoundaries.length > 0 && colBoundaries.length > 0;
 
-  // Calculate slice info from boundaries
-  const calculateSliceInfoFromBoundaries = useCallback((): SliceInfo[] => {
-    if (!hasBoundaries || !rowBoundaries || !colBoundaries) return [];
-
-    const slices: SliceInfo[] = [];
-    const rows = rowBoundaries.length - 1;
-    const cols = colBoundaries.length - 1;
-
-    for (let row = 0; row < rows; row++) {
-      for (let col = 0; col < cols; col++) {
-        const x = colBoundaries[col];
-        const y = rowBoundaries[row];
-        const width = colBoundaries[col + 1] - colBoundaries[col];
-        const height = rowBoundaries[row + 1] - rowBoundaries[row];
-
-        slices.push({
-          index: row * cols + col,
-          row,
-          col,
-          x,
-          y,
-          width,
-          height,
-        });
-      }
-    }
-
-    return slices;
-  }, [hasBoundaries, rowBoundaries, colBoundaries]);
-
-  // Calculate slice info from gridConfig (original method)
-  const calculateSliceInfoFromConfig = useCallback((): SliceInfo[] => {
-    const { rows, cols, offsetX, offsetY, gapX, gapY } = gridConfig;
-    const { width, height } = imageSize;
-
-    const availableWidth = width - offsetX - (cols - 1) * gapX;
-    const availableHeight = height - offsetY - (rows - 1) * gapY;
-
-    const sliceWidth = Math.floor(availableWidth / cols);
-    const sliceHeight = Math.floor(availableHeight / rows);
-
-    const slices: SliceInfo[] = [];
-
-    for (let row = 0; row < rows; row++) {
-      for (let col = 0; col < cols; col++) {
-        const x = offsetX + col * (sliceWidth + gapX);
-        const y = offsetY + row * (sliceHeight + gapY);
-
-        slices.push({
-          index: row * cols + col,
-          row,
-          col,
-          x,
-          y,
-          width: sliceWidth,
-          height: sliceHeight,
-        });
-      }
-    }
-
-    return slices;
-  }, [gridConfig, imageSize]);
-
-  // Use boundaries if available, otherwise use config
   const calculateSliceInfo = useCallback(() => {
-    return hasBoundaries ? calculateSliceInfoFromBoundaries() : calculateSliceInfoFromConfig();
-  }, [hasBoundaries, calculateSliceInfoFromBoundaries, calculateSliceInfoFromConfig]);
+    if (hasBoundaries && rowBoundaries && colBoundaries) {
+      return generateSlicesFromBoundaries(rowBoundaries, colBoundaries);
+    }
+    return generateSlicesFromConfig(imageSize, gridConfig);
+  }, [hasBoundaries, rowBoundaries, colBoundaries, imageSize, gridConfig]);
 
   // Handle boundary line dragging
   const handleBoundaryChange = useCallback(

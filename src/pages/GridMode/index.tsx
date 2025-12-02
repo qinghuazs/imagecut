@@ -35,32 +35,23 @@ export default function GridModePage() {
   const generateBoundaries = useCallback(() => {
     if (!imageSize.width || !imageSize.height) return;
 
-    const { rows, cols, offsetX, offsetY, gapX, gapY } = gridConfig;
-    const availableWidth = imageSize.width - offsetX - (cols - 1) * gapX;
-    const availableHeight = imageSize.height - offsetY - (rows - 1) * gapY;
-    const sliceWidth = Math.floor(availableWidth / cols);
-    const sliceHeight = Math.floor(availableHeight / rows);
+    const { rows, cols, offsetX, offsetY } = gridConfig;
+    const { width: sliceWidth, height: sliceHeight } = calculateSliceDimensions(imageSize, gridConfig);
 
-    // Generate row boundaries (horizontal lines)
-    const fixedRowBounds: number[] = [];
-    for (let i = 0; i <= rows; i++) {
-      if (i === 0) {
-        fixedRowBounds.push(offsetY);
-      } else {
-        fixedRowBounds.push(offsetY + i * sliceHeight + i * gapY);
-      }
-    }
+    if (!sliceWidth || !sliceHeight) return;
 
+    const rowBounds: number[] = [];
     const colBounds: number[] = [];
-    for (let i = 0; i <= cols; i++) {
-      if (i === 0) {
-        colBounds.push(offsetX);
-      } else {
-        colBounds.push(offsetX + i * sliceWidth + i * gapX);
-      }
+
+    for (let i = 0; i <= rows; i++) {
+      rowBounds.push(offsetY + i * sliceHeight);
     }
 
-    setRowBoundaries(fixedRowBounds);
+    for (let i = 0; i <= cols; i++) {
+      colBounds.push(offsetX + i * sliceWidth);
+    }
+
+    setRowBoundaries(rowBounds);
     setColBoundaries(colBounds);
   }, [gridConfig, imageSize]);
 
@@ -88,8 +79,17 @@ export default function GridModePage() {
   }, [gridConfig.rows, gridConfig.cols, enableBoundaryAdjust, generateBoundaries, imageSize.width, imageSize.height]);
 
   const handleProcess = async () => {
+    const hasCustomBoundaries =
+      enableBoundaryAdjust && rowBoundaries.length > 1 && colBoundaries.length > 1;
     try {
-      await processImage();
+      await processImage(
+        hasCustomBoundaries
+          ? {
+              rowBoundaries,
+              colBoundaries,
+            }
+          : undefined
+      );
       message.success('Image sliced successfully!');
     } catch {
       message.error('Failed to slice image');

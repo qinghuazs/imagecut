@@ -1,6 +1,7 @@
 import { useState, useCallback } from 'react';
 import type { GridConfig, ImageSize, SliceResult } from '../types';
 import { sliceImage } from '../utils/imageProcessor';
+import type { SliceImageOptions } from '../utils/imageProcessor';
 import { downloadAllAsZip, downloadSingle } from '../utils/downloadHelper';
 import { DEFAULT_GRID_CONFIG } from '../types';
 
@@ -16,7 +17,7 @@ export interface UseImageCutterReturn {
   // Actions
   setImage: (file: File, url: string, width: number, height: number) => void;
   setGridConfig: (config: GridConfig) => void;
-  processImage: () => Promise<void>;
+  processImage: (options?: SliceImageOptions) => Promise<void>;
   downloadAll: () => Promise<void>;
   downloadOne: (index: number) => void;
   reset: () => void;
@@ -40,12 +41,12 @@ export function useImageCutter(): UseImageCutterReturn {
     []
   );
 
-  const processImage = useCallback(async () => {
+  const processImage = useCallback(async (options?: SliceImageOptions) => {
     if (!imageUrl || !imageSize.width || !imageSize.height) return;
 
     setIsProcessing(true);
     try {
-      const results = await sliceImage(imageUrl, imageSize, gridConfig);
+      const results = await sliceImage(imageUrl, imageSize, gridConfig, options);
       setSlices(results);
     } catch (error) {
       console.error('Failed to process image:', error);
