@@ -933,10 +933,12 @@ export default function SmartModePage() {
               <Collapse
                 size="small"
                 defaultActiveKey={[]}
+                style={{ background: 'white' }}
                 items={[
                   {
                     key: 'fine-tune',
                     label: 'Fine-tune',
+                    style: { background: 'white' },
                     children: (
                 <div className="space-y-3">
                   <div className="grid grid-cols-2 gap-2">
