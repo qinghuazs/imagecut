@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Card, Button, Space, Divider, message, Statistic, Row, Col } from 'antd';
+import { useState, useCallback, useEffect } from 'react';
+import { Card, Button, Space, Divider, message, Statistic, Row, Col, Switch } from 'antd';
 import { ScissorOutlined, DownloadOutlined, ReloadOutlined } from '@ant-design/icons';
 import ImageUploader from '../../components/ImageUploader';
 import GridConfigPanel from '../../components/GridConfig';
@@ -26,6 +26,67 @@ export default function GridModePage() {
 
   const [, setSliceInfo] = useState<SliceInfo[]>([]);
 
+  // Boundary line adjustment states
+  const [enableBoundaryAdjust, setEnableBoundaryAdjust] = useState(false);
+  const [rowBoundaries, setRowBoundaries] = useState<number[]>([]);
+  const [colBoundaries, setColBoundaries] = useState<number[]>([]);
+
+  // Generate default boundaries from gridConfig
+  const generateBoundaries = useCallback(() => {
+    if (!imageSize.width || !imageSize.height) return;
+
+    const { rows, cols, offsetX, offsetY, gapX, gapY } = gridConfig;
+    const availableWidth = imageSize.width - offsetX - (cols - 1) * gapX;
+    const availableHeight = imageSize.height - offsetY - (rows - 1) * gapY;
+    const sliceWidth = Math.floor(availableWidth / cols);
+    const sliceHeight = Math.floor(availableHeight / rows);
+
+    // Generate row boundaries (horizontal lines)
+    const fixedRowBounds: number[] = [];
+    for (let i = 0; i <= rows; i++) {
+      if (i === 0) {
+        fixedRowBounds.push(offsetY);
+      } else {
+        fixedRowBounds.push(offsetY + i * sliceHeight + i * gapY);
+      }
+    }
+
+    const colBounds: number[] = [];
+    for (let i = 0; i <= cols; i++) {
+      if (i === 0) {
+        colBounds.push(offsetX);
+      } else {
+        colBounds.push(offsetX + i * sliceWidth + i * gapX);
+      }
+    }
+
+    setRowBoundaries(fixedRowBounds);
+    setColBoundaries(colBounds);
+  }, [gridConfig, imageSize]);
+
+  // Reset boundaries when toggling off or when image changes
+  useEffect(() => {
+    if (!enableBoundaryAdjust) {
+      setRowBoundaries([]);
+      setColBoundaries([]);
+    }
+  }, [enableBoundaryAdjust]);
+
+  // Generate boundaries when enabling the feature
+  const handleToggleBoundaryAdjust = (checked: boolean) => {
+    setEnableBoundaryAdjust(checked);
+    if (checked) {
+      generateBoundaries();
+    }
+  };
+
+  // Regenerate boundaries when gridConfig changes (only if enabled)
+  useEffect(() => {
+    if (enableBoundaryAdjust && imageSize.width && imageSize.height) {
+      generateBoundaries();
+    }
+  }, [gridConfig.rows, gridConfig.cols, enableBoundaryAdjust, generateBoundaries, imageSize.width, imageSize.height]);
+
   const handleProcess = async () => {
     try {
       await processImage();
@@ -42,6 +103,13 @@ export default function GridModePage() {
     } catch {
       message.error('Failed to download');
     }
+  };
+
+  const handleReset = () => {
+    reset();
+    setEnableBoundaryAdjust(false);
+    setRowBoundaries([]);
+    setColBoundaries([]);
   };
 
   const sliceDimensions = imageSize.width
@@ -81,7 +149,7 @@ export default function GridModePage() {
                 extra={
                   <Button
                     icon={<ReloadOutlined />}
-                    onClick={reset}
+                    onClick={handleReset}
                     size="small"
                   >
                     Reset
@@ -94,6 +162,10 @@ export default function GridModePage() {
                   gridConfig={gridConfig}
                   onSliceInfoChange={setSliceInfo}
                   onGridConfigChange={setGridConfig}
+                  rowBoundaries={enableBoundaryAdjust ? rowBoundaries : undefined}
+                  colBoundaries={enableBoundaryAdjust ? colBoundaries : undefined}
+                  onRowBoundariesChange={setRowBoundaries}
+                  onColBoundariesChange={setColBoundaries}
                 />
               </Card>
             )}
@@ -112,6 +184,25 @@ export default function GridModePage() {
                 disabled={isProcessing}
               />
             </Card>
+
+            {/* Fine-tune Toggle */}
+            {imageUrl && (
+              <Card title="Fine-tune" size="small">
+                <div className="flex items-center justify-between">
+                  <span className="text-sm">Adjust grid lines</span>
+                  <Switch
+                    checked={enableBoundaryAdjust}
+                    onChange={handleToggleBoundaryAdjust}
+                    disabled={!imageUrl}
+                  />
+                </div>
+                {enableBoundaryAdjust && (
+                  <p className="text-xs text-gray-500 mt-2">
+                    Drag the blue lines on the preview to fine-tune grid positions
+                  </p>
+                )}
+              </Card>
+            )}
 
             {/* Stats */}
             {imageUrl && (
