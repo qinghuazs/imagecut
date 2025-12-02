@@ -35,21 +35,20 @@ export default function GridModePage() {
   const generateBoundaries = useCallback(() => {
     if (!imageSize.width || !imageSize.height) return;
 
-    const { rows, cols, offsetX, offsetY } = gridConfig;
+    const { rows, cols, offsetX, offsetY, gapX, gapY } = gridConfig;
     const { width: sliceWidth, height: sliceHeight } = calculateSliceDimensions(imageSize, gridConfig);
 
     if (!sliceWidth || !sliceHeight) return;
 
-    const rowBounds: number[] = [];
-    const colBounds: number[] = [];
+    const rowBounds: number[] = Array.from({ length: rows + 1 }, (_, i) => {
+      const gapContribution = Math.min(i, Math.max(rows - 1, 0)) * gapY;
+      return offsetY + i * sliceHeight + gapContribution;
+    });
 
-    for (let i = 0; i <= rows; i++) {
-      rowBounds.push(offsetY + i * sliceHeight);
-    }
-
-    for (let i = 0; i <= cols; i++) {
-      colBounds.push(offsetX + i * sliceWidth);
-    }
+    const colBounds: number[] = Array.from({ length: cols + 1 }, (_, i) => {
+      const gapContribution = Math.min(i, Math.max(cols - 1, 0)) * gapX;
+      return offsetX + i * sliceWidth + gapContribution;
+    });
 
     setRowBoundaries(rowBounds);
     setColBoundaries(colBounds);
