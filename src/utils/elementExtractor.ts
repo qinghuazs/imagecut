@@ -97,19 +97,10 @@ function buildContentMask(
 ): { mask: Uint8Array; bounds: { left: number; top: number; right: number; bottom: number }; hasContent: boolean } {
   const { data, width, height } = imageData;
   const mask = new Uint8Array(width * height);
-  const bounds = {
-    left: width - 1,
-    top: height - 1,
-    right: 0,
-    bottom: 0,
-  };
-
   const bgColor = detectBackgroundColorEnhanced(imageData);
   const alphaThreshold = Math.max(8, Math.floor(255 * sensitivity * 0.4));
   const colorThreshold = Math.max(15, Math.floor(255 * sensitivity));
   const gradientThreshold = Math.max(10, Math.floor(255 * Math.min(0.3 + sensitivity, 0.9)));
-
-  let hasContent = false;
 
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
@@ -133,18 +124,16 @@ function buildContentMask(
 
       if (colorDiff > colorThreshold || gradient > gradientThreshold) {
         mask[pixelIndex] = 1;
-        hasContent = true;
-        if (x < bounds.left) bounds.left = x;
-        if (y < bounds.top) bounds.top = y;
-        if (x > bounds.right) bounds.right = x;
-        if (y > bounds.bottom) bounds.bottom = y;
       }
     }
   }
 
-  if (!hasContent) {
+  const refinedMask = removeThinBridges(mask, width, height, 1);
+  const bounds = calculateMaskBounds(refinedMask, width, height);
+
+  if (!bounds) {
     return {
-      mask,
+      mask: refinedMask,
       bounds: {
         left: 0,
         top: 0,
@@ -156,7 +145,7 @@ function buildContentMask(
   }
 
   return {
-    mask,
+    mask: refinedMask,
     bounds,
     hasContent: true,
   };
@@ -342,4 +331,120 @@ function mergeElements(elements: DetectedElement[], mergeDistance: number): Dete
   }
 
   return merged;
+}
+
+function calculateMaskBounds(
+  mask: Uint8Array,
+  width: number,
+  height: number
+): { left: number; top: number; right: number; bottom: number } | null {
+  let left = width;
+  let right = -1;
+  let top = height;
+  let bottom = -1;
+
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const idx = y * width + x;
+      if (!mask[idx]) continue;
+      if (x < left) left = x;
+      if (x > right) right = x;
+      if (y < top) top = y;
+      if (y > bottom) bottom = y;
+    }
+  }
+
+  if (right === -1 || bottom === -1) {
+    return null;
+  }
+
+  return { left, top, right, bottom };
+}
+
+function removeThinBridges(
+  mask: Uint8Array,
+  width: number,
+  height: number,
+  iterations: number
+): Uint8Array {
+  if (iterations <= 0) return mask;
+
+  let current: Uint8Array = mask;
+
+  for (let i = 0; i < iterations; i++) {
+    const next = new Uint8Array(mask.length);
+    erodeMask(current, next, width, height);
+    current = next;
+  }
+
+  for (let i = 0; i < iterations; i++) {
+    const next = new Uint8Array(mask.length);
+    dilateMask(current, next, width, height);
+    current = next;
+  }
+
+  mask.set(current);
+  return mask;
+}
+
+function erodeMask(
+  input: Uint8Array,
+  output: Uint8Array,
+  width: number,
+  height: number
+): void {
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const idx = y * width + x;
+      if (!input[idx]) {
+        output[idx] = 0;
+        continue;
+      }
+
+      let erode = false;
+      for (let ny = y - 1; ny <= y + 1 && !erode; ny++) {
+        if (ny < 0 || ny >= height) {
+          erode = true;
+          break;
+        }
+        for (let nx = x - 1; nx <= x + 1; nx++) {
+          if (nx < 0 || nx >= width) {
+            erode = true;
+            break;
+          }
+          const nIdx = ny * width + nx;
+          if (!input[nIdx]) {
+            erode = true;
+            break;
+          }
+        }
+      }
+      output[idx] = erode ? 0 : 1;
+    }
+  }
+}
+
+function dilateMask(
+  input: Uint8Array,
+  output: Uint8Array,
+  width: number,
+  height: number
+): void {
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      let dilated = false;
+      for (let ny = y - 1; ny <= y + 1 && !dilated; ny++) {
+        if (ny < 0 || ny >= height) continue;
+        for (let nx = x - 1; nx <= x + 1; nx++) {
+          if (nx < 0 || nx >= width) continue;
+          const nIdx = ny * width + nx;
+          if (input[nIdx]) {
+            dilated = true;
+            break;
+          }
+        }
+      }
+      output[y * width + x] = dilated ? 1 : 0;
+    }
+  }
 }
