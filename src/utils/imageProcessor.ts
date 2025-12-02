@@ -66,15 +66,9 @@ export async function sliceImage(
         sliceHeight
       );
 
-      // Apply content centering if enabled
-      let finalCanvas = canvas;
-      if (gridConfig.centerContent) {
-        finalCanvas = centerCanvasContent(canvas, gridConfig.alphaThreshold ?? 10);
-      }
-
       // Convert to blob
-      const blob = await canvasToBlob(finalCanvas, mimeType);
-      const dataUrl = finalCanvas.toDataURL(mimeType);
+      const blob = await canvasToBlob(canvas, mimeType);
+      const dataUrl = canvas.toDataURL(mimeType);
 
       results.push({
         index: row * cols + col,
@@ -125,95 +119,3 @@ function canvasToBlob(
   });
 }
 
-/**
- * Bounding box for content detection
- */
-interface BoundingBox {
-  minX: number;
-  minY: number;
-  maxX: number;
-  maxY: number;
-  width: number;
-  height: number;
-}
-
-/**
- * Detect the bounding box of non-transparent content in image data
- */
-function detectContentBounds(
-  imageData: ImageData,
-  alphaThreshold: number = 10
-): BoundingBox | null {
-  const { data, width, height } = imageData;
-  let minX = width;
-  let minY = height;
-  let maxX = 0;
-  let maxY = 0;
-  let hasContent = false;
-
-  for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
-      const idx = (y * width + x) * 4;
-      const alpha = data[idx + 3];
-
-      if (alpha > alphaThreshold) {
-        hasContent = true;
-        if (x < minX) minX = x;
-        if (x > maxX) maxX = x;
-        if (y < minY) minY = y;
-        if (y > maxY) maxY = y;
-      }
-    }
-  }
-
-  if (!hasContent) {
-    return null;
-  }
-
-  return {
-    minX,
-    minY,
-    maxX,
-    maxY,
-    width: maxX - minX + 1,
-    height: maxY - minY + 1,
-  };
-}
-
-/**
- * Center the content of a canvas within the same dimensions
- */
-function centerCanvasContent(
-  sourceCanvas: HTMLCanvasElement,
-  alphaThreshold: number = 10
-): HTMLCanvasElement {
-  const ctx = sourceCanvas.getContext('2d');
-  if (!ctx) return sourceCanvas;
-
-  const imageData = ctx.getImageData(0, 0, sourceCanvas.width, sourceCanvas.height);
-  const bounds = detectContentBounds(imageData, alphaThreshold);
-
-  // If no content detected, return original
-  if (!bounds) return sourceCanvas;
-
-  // Create new canvas with same dimensions
-  const resultCanvas = document.createElement('canvas');
-  resultCanvas.width = sourceCanvas.width;
-  resultCanvas.height = sourceCanvas.height;
-  const resultCtx = resultCanvas.getContext('2d');
-  if (!resultCtx) return sourceCanvas;
-
-  // Calculate centering offsets
-  const contentCenterX = bounds.minX + bounds.width / 2;
-  const contentCenterY = bounds.minY + bounds.height / 2;
-  const canvasCenterX = sourceCanvas.width / 2;
-  const canvasCenterY = sourceCanvas.height / 2;
-
-  const offsetX = canvasCenterX - contentCenterX;
-  const offsetY = canvasCenterY - contentCenterY;
-
-  // Draw the original content centered
-  resultCtx.drawImage(sourceCanvas, offsetX, offsetY);
-
-  return resultCanvas;
-}

@@ -1,5 +1,5 @@
-import { InputNumber, Collapse, Space, Switch, Tooltip } from 'antd';
-import { SettingOutlined, InfoCircleOutlined } from '@ant-design/icons';
+import { InputNumber, Collapse, Space } from 'antd';
+import { SettingOutlined } from '@ant-design/icons';
 import type { GridConfig } from '../../types';
 
 interface GridConfigProps {
@@ -13,10 +13,6 @@ export default function GridConfigPanel({ config, onChange, disabled }: GridConf
     if (value !== null && value >= 0) {
       onChange({ ...config, [key]: value });
     }
-  };
-
-  const handleBooleanChange = (key: keyof GridConfig, value: boolean) => {
-    onChange({ ...config, [key]: value });
   };
 
   return (
@@ -112,43 +108,6 @@ export default function GridConfigPanel({ config, onChange, disabled }: GridConf
                       className="w-full"
                     />
                   </div>
-                </div>
-
-                {/* Content Centering */}
-                <div className="border-t pt-4 mt-4">
-                  <div className="flex items-center justify-between mb-3">
-                    <Space>
-                      <span className="text-sm font-medium text-gray-700">主体居中</span>
-                      <Tooltip title="检测每个切片中的主体内容（非透明区域），并将其居中显示">
-                        <InfoCircleOutlined className="text-gray-400" />
-                      </Tooltip>
-                    </Space>
-                    <Switch
-                      checked={config.centerContent ?? false}
-                      onChange={(checked) => handleBooleanChange('centerContent', checked)}
-                      disabled={disabled}
-                    />
-                  </div>
-                  {config.centerContent && (
-                    <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-1">
-                        <Space>
-                          <span>透明度阈值</span>
-                          <Tooltip title="Alpha 值低于此阈值的像素被视为透明（0-255）">
-                            <InfoCircleOutlined className="text-gray-400" />
-                          </Tooltip>
-                        </Space>
-                      </label>
-                      <InputNumber
-                        min={0}
-                        max={255}
-                        value={config.alphaThreshold ?? 10}
-                        onChange={(v) => handleChange('alphaThreshold', v)}
-                        disabled={disabled}
-                        className="w-full"
-                      />
-                    </div>
-                  )}
                 </div>
               </div>
             ),

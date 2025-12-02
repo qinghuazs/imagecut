@@ -14,10 +14,6 @@ export interface GridConfig {
   gapX: number;
   /** Vertical gap between slices */
   gapY: number;
-  /** Center the main content in each slice */
-  centerContent?: boolean;
-  /** Alpha threshold for detecting transparent pixels (0-255) */
-  alphaThreshold?: number;
 }
 
 /**
@@ -71,6 +67,4 @@ export const DEFAULT_GRID_CONFIG: GridConfig = {
   offsetY: 0,
   gapX: 0,
   gapY: 0,
-  centerContent: false,
-  alphaThreshold: 10,
 };
