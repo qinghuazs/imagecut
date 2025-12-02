@@ -1,6 +1,6 @@
 import { Link, useLocation } from 'react-router-dom';
 import { Menu } from 'antd';
-import { ScissorOutlined, ScanOutlined } from '@ant-design/icons';
+import { ScissorOutlined, ScanOutlined, LineChartOutlined, AimOutlined } from '@ant-design/icons';
 
 export default function Layout({ children }: { children: React.ReactNode }) {
   const location = useLocation();
@@ -15,6 +15,16 @@ export default function Layout({ children }: { children: React.ReactNode }) {
       key: '/smart',
       icon: <ScanOutlined />,
       label: <Link to="/smart">Smart Detection</Link>,
+    },
+    {
+      key: '/fft',
+      icon: <LineChartOutlined />,
+      label: <Link to="/fft">FFT Mode</Link>,
+    },
+    {
+      key: '/pso',
+      icon: <AimOutlined />,
+      label: <Link to="/pso">PSO Mode</Link>,
     },
   ];
 
