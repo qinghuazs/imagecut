@@ -29,6 +29,7 @@ import { extractElements } from '../../utils/elementExtractor';
 import type { DetectedElement } from '../../utils/elementExtractor';
 import { downloadAllAsZip } from '../../utils/downloadHelper';
 import type { SliceResult } from '../../types';
+import { useI18n } from '../../i18n';
 
 interface ManualAdjustState {
   offsetX: number;
@@ -100,6 +101,7 @@ const describeBoundaryLabel = (axis: 'row' | 'col', index: number, total: number
 };
 
 export default function SmartModePage() {
+  const { t } = useI18n();
   const [imageUrl, setImageUrl] = useState<string>('');
   const [isDetecting, setIsDetecting] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
@@ -262,10 +264,10 @@ export default function SmartModePage() {
       resetRowBoundaries(result.grid.rows, nextManual);
       resetColBoundaries(result.grid.cols, nextManual);
       message.success(
-        `Detected ${result.grid.rows}x${result.grid.cols} grid (${Math.round(result.grid.confidence * 100)}% confidence)`
+        `${t.smartMode.detected} ${result.grid.rows}x${result.grid.cols} ${t.smartMode.grid} (${Math.round(result.grid.confidence * 100)}% ${t.smartMode.confidence})`
       );
     } catch (error) {
-      message.error('Detection failed. Try adjusting sensitivity.');
+      message.error(t.smartMode.detectionFailed);
       console.error(error);
     } finally {
       setIsDetecting(false);
@@ -321,9 +323,9 @@ export default function SmartModePage() {
       setSlices(results);
       setSliceMode('grid');
       setElementBoxes([]);
-      message.success(`Sliced ${results.length} images`);
+      message.success(`${t.smartMode.sliced} ${results.length} ${t.smartMode.images}`);
     } catch (error) {
-      message.error('Slicing failed');
+      message.error(t.smartMode.slicingFailed);
       console.error(error);
     } finally {
       setIsProcessing(false);
@@ -343,7 +345,7 @@ export default function SmartModePage() {
         setElementBoxes([]);
         setSlices([]);
         setSliceMode(null);
-        message.warning('No distinct elements detected');
+        message.warning(t.smartMode.noElements);
         return;
       }
 
@@ -388,9 +390,9 @@ export default function SmartModePage() {
       setSlices(extractedSlices);
       setElementBoxes(result.elements);
       setSliceMode('element');
-      message.success(`Extracted ${extractedSlices.length} elements`);
+      message.success(`${t.smartMode.extracted} ${extractedSlices.length} ${t.smartMode.elements}`);
     } catch (error) {
-      message.error('Element extraction failed');
+      message.error(t.smartMode.extractionFailed);
       console.error(error);
     } finally {
       setIsExtractingElements(false);
@@ -400,7 +402,7 @@ export default function SmartModePage() {
   const handleDownload = async () => {
     if (slices.length === 0) return;
     await downloadAllAsZip(slices, 'smart_slice');
-    message.success('Download started!');
+    message.success(t.common.downloadStarted);
   };
 
   const handleReset = () => {
@@ -577,10 +579,10 @@ export default function SmartModePage() {
         <div className="text-center mb-8">
           <h1 className="text-3xl font-bold text-gray-800 flex items-center justify-center gap-2">
             <ScanOutlined className="text-green-500" />
-            Smart Detection Mode
+            {t.smartMode.title}
           </h1>
           <p className="text-gray-500 mt-2">
-            Automatically detect grid structure from sprite sheets
+            {t.smartMode.subtitle}
           </p>
         </div>
 
@@ -595,10 +597,10 @@ export default function SmartModePage() {
 
             {imageUrl && (
               <Card
-                title="Detection Preview"
+                title={t.smartMode.detectionPreview}
                 extra={
                   <Button icon={<ReloadOutlined />} onClick={handleReset} size="small">
-                    Reset
+                    {t.common.reset}
                   </Button>
                 }
               >
@@ -672,20 +674,20 @@ export default function SmartModePage() {
                   <div className="text-xs text-gray-500 flex items-center gap-4">
                     <span className="flex items-center gap-1">
                       <span className="w-3 h-3 bg-blue-500/20 border-2 border-blue-500 inline-block rounded"></span>
-                      Content cells
+                      {t.smartMode.contentCells}
                     </span>
                     <span className="flex items-center gap-1">
                       <span className="w-3 h-3 bg-red-500/20 border-2 border-red-500 inline-block rounded"></span>
-                      Empty cells
+                      {t.smartMode.emptyCells}
                     </span>
                     <span className="flex items-center gap-1">
                       <span className="w-3 h-0.5 bg-green-500 inline-block border-dashed"></span>
-                      Detected bounds
+                      {t.smartMode.detectedBounds}
                     </span>
                     {elementBoxes.length > 0 && (
                       <span className="flex items-center gap-1">
                         <span className="w-3 h-3 bg-purple-500/20 border-2 border-purple-500 inline-block rounded"></span>
-                        Elements
+                        {t.smartMode.elements}
                       </span>
                     )}
                   </div>
@@ -696,14 +698,14 @@ export default function SmartModePage() {
             {/* Results */}
             {slices.length > 0 && (
               <Card
-                title={`Sliced Results (${slices.length} images)`}
+                title={`${t.result.title} (${slices.length} ${t.smartMode.images})`}
                 extra={
                   <Space className="text-gray-500 text-sm">
                     <ZoomInOutlined />
-                    <span>Click to preview</span>
+                    <span>{t.common.clickToPreview}</span>
                     {sliceMode && (
                       <Tag color={sliceMode === 'element' ? 'purple' : 'blue'}>
-                        {sliceMode === 'element' ? 'Elements' : 'Grid'}
+                        {sliceMode === 'element' ? t.smartMode.elements : t.smartMode.grid}
                       </Tag>
                     )}
                   </Space>
@@ -732,7 +734,7 @@ export default function SmartModePage() {
                             mask: (
                               <div className="flex flex-col items-center justify-center h-full">
                                 <ZoomInOutlined className="text-lg" />
-                                <span className="text-xs mt-1">Preview</span>
+                                <span className="text-xs mt-1">{t.common.preview}</span>
                               </div>
                             ),
                           }}
@@ -754,11 +756,11 @@ export default function SmartModePage() {
           {/* Right Panel - Config */}
           <div className="space-y-4">
             {/* Detection Controls */}
-            <Card title="Detection Settings">
+            <Card title={t.smartMode.detectionSettings}>
               <div className="space-y-4">
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-2">
-                    Sensitivity: {sensitivity}
+                    {t.common.sensitivity}: {sensitivity}
                   </label>
                   <Slider
                     min={0.01}
@@ -769,7 +771,7 @@ export default function SmartModePage() {
                     disabled={isDetecting}
                   />
                   <div className="text-xs text-gray-400 mt-1">
-                    Lower = detect finer details, Higher = ignore noise
+                    {t.smartMode.sensitivityHint}
                   </div>
                 </div>
 
@@ -782,7 +784,7 @@ export default function SmartModePage() {
                   block
                   size="large"
                 >
-                  {isDetecting ? 'Detecting...' : 'Auto Detect Grid'}
+                  {isDetecting ? t.common.detecting : t.smartMode.autoDetectGrid}
                 </Button>
               </div>
             </Card>
@@ -799,7 +801,7 @@ export default function SmartModePage() {
                     block
                     size="large"
                   >
-                    Slice Image
+                    {t.common.sliceImage}
                   </Button>
 
                   {slices.length > 0 && sliceMode === 'grid' && (
@@ -809,23 +811,23 @@ export default function SmartModePage() {
                       block
                       size="large"
                     >
-                      Download All (ZIP)
+                      {t.common.downloadAll}
                     </Button>
                   )}
                 </Space>
               </Card>
             )}
 
-            <Card title="Element Extraction">
+            <Card title={t.smartMode.elementExtraction}>
               <Space direction="vertical" className="w-full">
                 <div className="text-xs text-gray-500">
-                  Uses the same sensitivity to find isolated shapes without grid assumptions.
+                  {t.smartMode.elementExtractionDesc}
                 </div>
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
-                    <span className="text-sm">Merge radius</span>
+                    <span className="text-sm">{t.smartMode.mergeRadius}</span>
                     <div className="flex items-center gap-2 text-xs text-gray-500">
-                      <span>Auto</span>
+                      <span>{t.smartMode.auto}</span>
                       <Switch
                         size="small"
                         checked={useAutoMergeDistance}
@@ -851,8 +853,8 @@ export default function SmartModePage() {
                   />
                   <div className="text-xs text-gray-400">
                     {useAutoMergeDistance
-                      ? 'Auto scales with image size per element extraction'
-                      : `Manual merge distance: ${mergeDistance}px`}
+                      ? t.smartMode.autoMergeDesc
+                      : `${t.smartMode.manualMerge}: ${mergeDistance}px`}
                   </div>
                 </div>
                 <Button
@@ -865,11 +867,11 @@ export default function SmartModePage() {
                   block
                   size="large"
                 >
-                  {isExtractingElements ? 'Extracting...' : 'Extract Elements'}
+                  {isExtractingElements ? t.smartMode.extracting : t.smartMode.extractElements}
                 </Button>
                 {elementBoxes.length > 0 && sliceMode === 'element' && (
                   <Tag color="purple" className="text-center">
-                    Found {elementBoxes.length} elements
+                    {t.smartMode.found} {elementBoxes.length} {t.smartMode.elements}
                   </Tag>
                 )}
                 {sliceMode === 'element' && slices.length > 0 && (
@@ -879,7 +881,7 @@ export default function SmartModePage() {
                     block
                     size="large"
                   >
-                    Download Elements (ZIP)
+                    {t.smartMode.downloadElements}
                   </Button>
                 )}
               </Space>
@@ -890,28 +892,28 @@ export default function SmartModePage() {
               <Card
                 title={
                   <Space>
-                    Detection Result
+                    {t.smartMode.detectionResult}
                     <Tag color={detection.grid.confidence > 0.7 ? 'green' : 'orange'}>
-                      {Math.round(detection.grid.confidence * 100)}% confidence
+                      {Math.round(detection.grid.confidence * 100)}% {t.smartMode.confidence}
                     </Tag>
                   </Space>
                 }
               >
                 <Row gutter={[16, 16]}>
                   <Col span={12}>
-                    <Statistic title="Rows" value={manualAdjust.rows} />
+                    <Statistic title={t.common.rows} value={manualAdjust.rows} />
                   </Col>
                   <Col span={12}>
-                    <Statistic title="Cols" value={manualAdjust.cols} />
+                    <Statistic title={t.common.cols} value={manualAdjust.cols} />
                   </Col>
                   <Col span={12}>
                     <Statistic
-                      title="Cell Size"
+                      title={t.common.cellSize}
                       value={`${manualAdjust.cellWidth}×${manualAdjust.cellHeight}`}
                     />
                   </Col>
                   <Col span={12}>
-                    <Statistic title="Total" value={manualAdjust.rows * manualAdjust.cols} />
+                    <Statistic title={t.common.total} value={manualAdjust.rows * manualAdjust.cols} />
                   </Col>
                 </Row>
 
@@ -919,10 +921,10 @@ export default function SmartModePage() {
 
                 <Row gutter={[8, 8]}>
                   <Col span={12}>
-                    <Tag color="blue">{nonEmptyCount} content</Tag>
+                    <Tag color="blue">{nonEmptyCount} {t.common.content}</Tag>
                   </Col>
                   <Col span={12}>
-                    <Tag color="red">{emptyCount} empty</Tag>
+                    <Tag color="red">{emptyCount} {t.common.empty}</Tag>
                   </Col>
                 </Row>
               </Card>
@@ -937,13 +939,13 @@ export default function SmartModePage() {
                 items={[
                   {
                     key: 'fine-tune',
-                    label: 'Fine-tune',
+                    label: t.common.fineTune,
                     style: { background: 'white' },
                     children: (
                 <div className="space-y-3">
                   <div className="grid grid-cols-2 gap-2">
                     <div>
-                      <label className="text-xs text-gray-500">Rows</label>
+                      <label className="text-xs text-gray-500">{t.common.rows}</label>
                       <InputNumber
                         size="small"
                         min={1}
@@ -960,7 +962,7 @@ export default function SmartModePage() {
                       />
                     </div>
                     <div>
-                      <label className="text-xs text-gray-500">Cols</label>
+                      <label className="text-xs text-gray-500">{t.common.cols}</label>
                       <InputNumber
                         size="small"
                         min={1}
@@ -979,7 +981,7 @@ export default function SmartModePage() {
                   </div>
                   <div className="grid grid-cols-2 gap-2">
                     <div>
-                      <label className="text-xs text-gray-500">Offset X</label>
+                      <label className="text-xs text-gray-500">{t.common.offsetX}</label>
                       <InputNumber
                         size="small"
                         min={0}
@@ -989,7 +991,7 @@ export default function SmartModePage() {
                       />
                     </div>
                     <div>
-                      <label className="text-xs text-gray-500">Offset Y</label>
+                      <label className="text-xs text-gray-500">{t.common.offsetY}</label>
                       <InputNumber
                         size="small"
                         min={0}
@@ -1001,7 +1003,7 @@ export default function SmartModePage() {
                   </div>
                   <div className="grid grid-cols-2 gap-2">
                     <div>
-                      <label className="text-xs text-gray-500">Cell Width</label>
+                      <label className="text-xs text-gray-500">{t.common.cellWidth}</label>
                       <InputNumber
                         size="small"
                         min={1}
@@ -1011,7 +1013,7 @@ export default function SmartModePage() {
                       />
                     </div>
                     <div>
-                      <label className="text-xs text-gray-500">Cell Height</label>
+                      <label className="text-xs text-gray-500">{t.common.cellHeight}</label>
                       <InputNumber
                         size="small"
                         min={1}
@@ -1023,7 +1025,7 @@ export default function SmartModePage() {
                   </div>
                   <div className="grid grid-cols-2 gap-2">
                     <div>
-                      <label className="text-xs text-gray-500">Gap X</label>
+                      <label className="text-xs text-gray-500">{t.common.gapX}</label>
                       <InputNumber
                         size="small"
                         min={0}
@@ -1033,7 +1035,7 @@ export default function SmartModePage() {
                       />
                     </div>
                     <div>
-                      <label className="text-xs text-gray-500">Gap Y</label>
+                      <label className="text-xs text-gray-500">{t.common.gapY}</label>
                       <InputNumber
                         size="small"
                         min={0}
@@ -1046,7 +1048,7 @@ export default function SmartModePage() {
                   {manualAdjust.rows > 0 && activeRowBoundaries.length === manualAdjust.rows + 1 && (
                     <div className="space-y-2">
                       <Divider className="!mt-4 !mb-2">
-                        Horizontal lines
+                        {t.smartMode.horizontalLines}
                       </Divider>
                       {activeRowBoundaries.map((value, idx) => (
                         <div key={`row-boundary-${idx}`} className="flex items-center gap-2">
@@ -1064,14 +1066,14 @@ export default function SmartModePage() {
                         </div>
                       ))}
                       <Button size="small" onClick={() => resetRowBoundaries(manualAdjust.rows, manualAdjust)}>
-                        Reset horizontal lines
+                        {t.smartMode.resetHorizontalLines}
                       </Button>
                     </div>
                   )}
                   {manualAdjust.cols > 0 && activeColBoundaries.length === manualAdjust.cols + 1 && (
                     <div className="space-y-2">
                       <Divider className="!mt-4 !mb-2">
-                        Vertical lines
+                        {t.smartMode.verticalLines}
                       </Divider>
                       {activeColBoundaries.map((value, idx) => (
                         <div key={`col-boundary-${idx}`} className="flex items-center gap-2">
@@ -1089,7 +1091,7 @@ export default function SmartModePage() {
                         </div>
                       ))}
                       <Button size="small" onClick={() => resetColBoundaries(manualAdjust.cols, manualAdjust)}>
-                        Reset vertical lines
+                        {t.smartMode.resetVerticalLines}
                       </Button>
                     </div>
                   )}

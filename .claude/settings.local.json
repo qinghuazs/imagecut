@@ -13,7 +13,8 @@
       "Bash(npx eslint:*)",
       "Bash(npx tsc:*)",
       "Bash(npm run lint:*)",
-      "mcp__serena__activate_project"
+      "mcp__serena__activate_project",
+      "Bash(npm run lint:check:*)"
     ],
     "deny": [],
     "ask": []

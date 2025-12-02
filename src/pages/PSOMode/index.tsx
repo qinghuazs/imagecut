@@ -23,6 +23,7 @@ import { detectGridWithPSO, generatePSOCells } from '../../utils/psoDetector';
 import type { PSODetectionResult } from '../../utils/psoDetector';
 import JSZip from 'jszip';
 import { saveAs } from 'file-saver';
+import { useI18n } from '../../i18n';
 
 interface SliceResult {
   index: number;
@@ -33,6 +34,7 @@ interface SliceResult {
 }
 
 export default function PSOModePage() {
+  const { t } = useI18n();
   const [imageUrl, setImageUrl] = useState<string | null>(null);
   const [imageSize, setImageSize] = useState({ width: 0, height: 0 });
   const [isDetecting, setIsDetecting] = useState(false);
@@ -78,10 +80,10 @@ export default function PSOModePage() {
       });
 
       setDetection(result);
-      message.success(`PSO Optimization complete! Found ${result.grid.rows}x${result.grid.cols} grid`);
+      message.success(t.psoMode.psoComplete.replace('{rows}', String(result.grid.rows)).replace('{cols}', String(result.grid.cols)));
     } catch (error) {
       console.error('PSO detection failed:', error);
-      message.error('PSO detection failed');
+      message.error(t.common.detectionFailed);
     } finally {
       setIsDetecting(false);
     }
@@ -135,10 +137,10 @@ export default function PSOModePage() {
       }
 
       setSlices(results);
-      message.success(`Sliced into ${results.length} images!`);
+      message.success(t.fftMode.slicedInto.replace('{count}', String(results.length)));
     } catch (error) {
       console.error('Slicing failed:', error);
-      message.error('Slicing failed');
+      message.error(t.common.slicingFailed);
     } finally {
       setIsSlicing(false);
     }
@@ -154,7 +156,7 @@ export default function PSOModePage() {
 
     const content = await zip.generateAsync({ type: 'blob' });
     saveAs(content, 'pso_slices.zip');
-    message.success('Download started!');
+    message.success(t.common.downloadStarted);
   };
 
   const handleReset = () => {
@@ -274,10 +276,10 @@ export default function PSOModePage() {
         <div className="text-center mb-8">
           <h1 className="text-3xl font-bold text-gray-800 flex items-center justify-center gap-2">
             <AimOutlined className="text-green-500" />
-            PSO Mode - Swarm Optimization
+            {t.psoMode.title}
           </h1>
           <p className="text-gray-500 mt-2">
-            Uses Particle Swarm Optimization to find optimal grid parameters
+            {t.psoMode.subtitle}
           </p>
         </div>
 
@@ -292,10 +294,10 @@ export default function PSOModePage() {
 
             {imageUrl && (
               <Card
-                title="PSO Detection Preview"
+                title={t.psoMode.psoDetectionPreview}
                 extra={
                   <Button icon={<ReloadOutlined />} onClick={handleReset} size="small">
-                    Reset
+                    {t.common.reset}
                   </Button>
                 }
               >
@@ -307,8 +309,8 @@ export default function PSOModePage() {
                   {isDetecting && (
                     <div className="w-full">
                       <div className="text-xs text-gray-500 mb-1">
-                        Iteration: {progress.iteration} / {maxIterations} |
-                        Fitness: {progress.fitness.toFixed(2)}
+                        {t.psoMode.iteration}: {progress.iteration} / {maxIterations} |
+                        {t.psoMode.fitness}: {progress.fitness.toFixed(2)}
                       </div>
                       <Progress
                         percent={Math.round((progress.iteration / maxIterations) * 100)}
@@ -323,7 +325,7 @@ export default function PSOModePage() {
 
             {/* Convergence Chart */}
             {detection && (
-              <Card title="Optimization Convergence" size="small">
+              <Card title={t.psoMode.optimizationConvergence} size="small">
                 <div className="h-24 bg-gray-50 rounded flex items-end gap-px overflow-hidden">
                   {detection.optimization.convergenceHistory.map((fitness, i) => {
                     const max = Math.max(...detection.optimization.convergenceHistory);
@@ -341,15 +343,15 @@ export default function PSOModePage() {
                   })}
                 </div>
                 <div className="flex justify-between text-xs text-gray-500 mt-1">
-                  <span>Iteration 0</span>
-                  <span>Iteration {detection.optimization.iterations}</span>
+                  <span>{t.psoMode.iteration} 0</span>
+                  <span>{t.psoMode.iteration} {detection.optimization.iterations}</span>
                 </div>
               </Card>
             )}
 
             {/* Results */}
             {slices.length > 0 && (
-              <Card title={`Sliced Results (${slices.length})`}>
+              <Card title={`${t.result.title} (${slices.length})`}>
                 <AntImage.PreviewGroup
                   preview={{
                     onChange: (current) => console.log(`Current preview: ${current}`),
@@ -382,11 +384,11 @@ export default function PSOModePage() {
           {/* Right Panel - Config */}
           <div className="space-y-4">
             {/* PSO Parameters */}
-            <Card title="PSO Parameters">
+            <Card title={t.psoMode.psoParameters}>
               <div className="space-y-4">
                 <div>
                   <div className="flex justify-between mb-1">
-                    <span className="text-sm">Particle Count</span>
+                    <span className="text-sm">{t.psoMode.particleCount}</span>
                   </div>
                   <Slider
                     min={10}
@@ -394,12 +396,12 @@ export default function PSOModePage() {
                     value={particleCount}
                     onChange={setParticleCount}
                   />
-                  <div className="text-xs text-gray-500 text-right">{particleCount} particles</div>
+                  <div className="text-xs text-gray-500 text-right">{particleCount} {t.psoMode.particles}</div>
                 </div>
 
                 <div>
                   <div className="flex justify-between mb-1">
-                    <span className="text-sm">Max Iterations</span>
+                    <span className="text-sm">{t.psoMode.maxIterations}</span>
                   </div>
                   <Slider
                     min={10}
@@ -407,12 +409,12 @@ export default function PSOModePage() {
                     value={maxIterations}
                     onChange={setMaxIterations}
                   />
-                  <div className="text-xs text-gray-500 text-right">{maxIterations} iterations</div>
+                  <div className="text-xs text-gray-500 text-right">{maxIterations}</div>
                 </div>
 
                 <div className="grid grid-cols-2 gap-2">
                   <div>
-                    <div className="text-sm mb-1">Min Cell Size</div>
+                    <div className="text-sm mb-1">{t.psoMode.minCellSize}</div>
                     <InputNumber
                       min={8}
                       max={100}
@@ -422,7 +424,7 @@ export default function PSOModePage() {
                     />
                   </div>
                   <div>
-                    <div className="text-sm mb-1">Max Rows</div>
+                    <div className="text-sm mb-1">{t.psoMode.maxRows}</div>
                     <InputNumber
                       min={1}
                       max={30}
@@ -434,7 +436,7 @@ export default function PSOModePage() {
                 </div>
 
                 <div>
-                  <div className="text-sm mb-1">Max Cols</div>
+                  <div className="text-sm mb-1">{t.psoMode.maxCols}</div>
                   <InputNumber
                     min={1}
                     max={30}
@@ -453,49 +455,49 @@ export default function PSOModePage() {
                   block
                   style={{ backgroundColor: '#22c55e', borderColor: '#22c55e' }}
                 >
-                  {isDetecting ? 'Optimizing...' : 'Run PSO Detection'}
+                  {isDetecting ? t.psoMode.optimizing : t.psoMode.runPSODetection}
                 </Button>
               </div>
             </Card>
 
             {/* Detection Results */}
             {detection && (
-              <Card title="Detection Results" size="small">
+              <Card title={t.fftMode.detectionResults} size="small">
                 <Row gutter={[16, 16]}>
                   <Col span={12}>
-                    <Statistic title="Rows" value={detection.grid.rows} />
+                    <Statistic title={t.common.rows} value={detection.grid.rows} />
                   </Col>
                   <Col span={12}>
-                    <Statistic title="Cols" value={detection.grid.cols} />
+                    <Statistic title={t.common.cols} value={detection.grid.cols} />
                   </Col>
                   <Col span={12}>
-                    <Statistic title="Cell Width" value={detection.grid.cellWidth} suffix="px" />
+                    <Statistic title={t.common.cellWidth} value={detection.grid.cellWidth} suffix="px" />
                   </Col>
                   <Col span={12}>
-                    <Statistic title="Cell Height" value={detection.grid.cellHeight} suffix="px" />
+                    <Statistic title={t.common.cellHeight} value={detection.grid.cellHeight} suffix="px" />
                   </Col>
                   <Col span={12}>
-                    <Statistic title="Gap X" value={detection.grid.gapX} suffix="px" valueStyle={{ color: detection.grid.gapX > 0 ? '#ef4444' : '#999' }} />
+                    <Statistic title={t.common.gapX} value={detection.grid.gapX} suffix="px" valueStyle={{ color: detection.grid.gapX > 0 ? '#ef4444' : '#999' }} />
                   </Col>
                   <Col span={12}>
-                    <Statistic title="Gap Y" value={detection.grid.gapY} suffix="px" valueStyle={{ color: detection.grid.gapY > 0 ? '#ef4444' : '#999' }} />
+                    <Statistic title={t.common.gapY} value={detection.grid.gapY} suffix="px" valueStyle={{ color: detection.grid.gapY > 0 ? '#ef4444' : '#999' }} />
                   </Col>
                   <Col span={12}>
-                    <Statistic title="Offset X" value={detection.grid.offsetX} suffix="px" />
+                    <Statistic title={t.common.offsetX} value={detection.grid.offsetX} suffix="px" />
                   </Col>
                   <Col span={12}>
-                    <Statistic title="Offset Y" value={detection.grid.offsetY} suffix="px" />
+                    <Statistic title={t.common.offsetY} value={detection.grid.offsetY} suffix="px" />
                   </Col>
                   <Col span={12}>
                     <Statistic
-                      title="Fitness"
+                      title={t.psoMode.fitness}
                       value={detection.grid.fitness.toFixed(2)}
                       valueStyle={{ color: '#22c55e' }}
                     />
                   </Col>
                   <Col span={12}>
                     <Statistic
-                      title="Iterations"
+                      title={t.psoMode.iterations}
                       value={detection.optimization.iterations}
                       valueStyle={{ color: '#3b82f6' }}
                     />
@@ -516,7 +518,7 @@ export default function PSOModePage() {
                     block
                     size="large"
                   >
-                    Slice Image
+                    {t.common.sliceImage}
                   </Button>
 
                   {slices.length > 0 && (
@@ -526,7 +528,7 @@ export default function PSOModePage() {
                       block
                       size="large"
                     >
-                      Download All (ZIP)
+                      {t.common.downloadAll}
                     </Button>
                   )}
                 </Space>
@@ -545,9 +547,7 @@ export default function PSOModePage() {
         {/* Algorithm Info */}
         <Card className="mt-6" size="small">
           <div className="text-sm text-gray-600">
-            <strong>PSO Algorithm:</strong> Simulates a swarm of particles exploring the parameter space
-            (rows, cols, offsetX, offsetY). Each particle evaluates grid quality based on edge alignment,
-            content consistency, and coverage. The swarm converges to the optimal solution.
+            {t.psoMode.algorithmInfo}
           </div>
         </Card>
       </div>

@@ -23,6 +23,7 @@ import { detectGridWithFFT, generateFFTCells } from '../../utils/fftDetector';
 import type { FFTDetectionResult } from '../../utils/fftDetector';
 import JSZip from 'jszip';
 import { saveAs } from 'file-saver';
+import { useI18n } from '../../i18n';
 
 interface SliceResult {
   index: number;
@@ -33,6 +34,7 @@ interface SliceResult {
 }
 
 export default function FFTModePage() {
+  const { t } = useI18n();
   const [imageUrl, setImageUrl] = useState<string | null>(null);
   const [imageSize, setImageSize] = useState({ width: 0, height: 0 });
   const [isDetecting, setIsDetecting] = useState(false);
@@ -66,10 +68,10 @@ export default function FFTModePage() {
         maxCells,
       });
       setDetection(result);
-      message.success(`FFT Detection complete! Found ${result.grid.rows}x${result.grid.cols} grid`);
+      message.success(t.fftMode.fftComplete.replace('{rows}', String(result.grid.rows)).replace('{cols}', String(result.grid.cols)));
     } catch (error) {
       console.error('FFT detection failed:', error);
-      message.error('FFT detection failed');
+      message.error(t.common.detectionFailed);
     } finally {
       setIsDetecting(false);
     }
@@ -123,10 +125,10 @@ export default function FFTModePage() {
       }
 
       setSlices(results);
-      message.success(`Sliced into ${results.length} images!`);
+      message.success(t.fftMode.slicedInto.replace('{count}', String(results.length)));
     } catch (error) {
       console.error('Slicing failed:', error);
-      message.error('Slicing failed');
+      message.error(t.common.slicingFailed);
     } finally {
       setIsSlicing(false);
     }
@@ -142,7 +144,7 @@ export default function FFTModePage() {
 
     const content = await zip.generateAsync({ type: 'blob' });
     saveAs(content, 'fft_slices.zip');
-    message.success('Download started!');
+    message.success(t.common.downloadStarted);
   };
 
   const handleReset = () => {
@@ -261,10 +263,10 @@ export default function FFTModePage() {
         <div className="text-center mb-8">
           <h1 className="text-3xl font-bold text-gray-800 flex items-center justify-center gap-2">
             <LineChartOutlined className="text-purple-500" />
-            FFT Mode - Frequency Analysis
+            {t.fftMode.title}
           </h1>
           <p className="text-gray-500 mt-2">
-            Uses Fast Fourier Transform to detect periodic grid patterns
+            {t.fftMode.subtitle}
           </p>
         </div>
 
@@ -279,10 +281,10 @@ export default function FFTModePage() {
 
             {imageUrl && (
               <Card
-                title="FFT Detection Preview"
+                title={t.fftMode.fftDetectionPreview}
                 extra={
                   <Button icon={<ReloadOutlined />} onClick={handleReset} size="small">
-                    Reset
+                    {t.common.reset}
                   </Button>
                 }
               >
@@ -294,13 +296,13 @@ export default function FFTModePage() {
                   {detection && (
                     <div className="text-xs text-gray-500 flex items-center gap-4">
                       <span>
-                        Row Period: <strong>{detection.analysis.rowPeriod.toFixed(1)}px</strong>
+                        {t.fftMode.rowPeriod}: <strong>{detection.analysis.rowPeriod.toFixed(1)}px</strong>
                       </span>
                       <span>
-                        Col Period: <strong>{detection.analysis.colPeriod.toFixed(1)}px</strong>
+                        {t.fftMode.colPeriod}: <strong>{detection.analysis.colPeriod.toFixed(1)}px</strong>
                       </span>
                       <span>
-                        Confidence: <strong>{(detection.grid.confidence * 100).toFixed(0)}%</strong>
+                        {t.common.confidence}: <strong>{(detection.grid.confidence * 100).toFixed(0)}%</strong>
                       </span>
                     </div>
                   )}
@@ -310,10 +312,10 @@ export default function FFTModePage() {
 
             {/* FFT Spectrum Visualization */}
             {detection && (
-              <Card title="FFT Spectrum Analysis" size="small">
+              <Card title={t.fftMode.fftSpectrumAnalysis} size="small">
                 <div className="grid grid-cols-2 gap-4">
                   <div>
-                    <div className="text-xs text-gray-500 mb-2">Row Spectrum (Horizontal)</div>
+                    <div className="text-xs text-gray-500 mb-2">{t.fftMode.rowSpectrum}</div>
                     <div className="h-20 bg-gray-50 rounded flex items-end gap-px overflow-hidden">
                       {detection.analysis.rowSpectrum.slice(1, 50).map((v, i) => {
                         const max = Math.max(...detection.analysis.rowSpectrum.slice(1, 50));
@@ -329,7 +331,7 @@ export default function FFTModePage() {
                     </div>
                   </div>
                   <div>
-                    <div className="text-xs text-gray-500 mb-2">Column Spectrum (Vertical)</div>
+                    <div className="text-xs text-gray-500 mb-2">{t.fftMode.colSpectrum}</div>
                     <div className="h-20 bg-gray-50 rounded flex items-end gap-px overflow-hidden">
                       {detection.analysis.colSpectrum.slice(1, 50).map((v, i) => {
                         const max = Math.max(...detection.analysis.colSpectrum.slice(1, 50));
@@ -350,10 +352,10 @@ export default function FFTModePage() {
 
             {/* Autocorrelation Visualization */}
             {detection && detection.analysis.rowAutocorrelation && detection.analysis.rowAutocorrelation.length > 0 && (
-              <Card title="Autocorrelation Analysis" size="small">
+              <Card title={t.fftMode.autocorrelationAnalysis} size="small">
                 <div className="grid grid-cols-2 gap-4">
                   <div>
-                    <div className="text-xs text-gray-500 mb-2">Row Autocorrelation</div>
+                    <div className="text-xs text-gray-500 mb-2">{t.fftMode.rowAutocorrelation}</div>
                     <div className="h-16 bg-gray-50 rounded flex items-end gap-px overflow-hidden">
                       {detection.analysis.rowAutocorrelation.slice(0, 100).map((v, i) => {
                         const height = Math.max(0, v * 100);
@@ -363,15 +365,15 @@ export default function FFTModePage() {
                             key={i}
                             className={`flex-1 ${isPeak ? 'bg-red-500' : 'bg-emerald-500'}`}
                             style={{ height: `${height}%` }}
-                            title={isPeak ? `Period: ${i}px` : undefined}
+                            title={isPeak ? `${t.fftMode.period}: ${i}px` : undefined}
                           />
                         );
                       })}
                     </div>
-                    <div className="text-xs text-gray-400 mt-1">Period: {detection.analysis.rowPeriod}px</div>
+                    <div className="text-xs text-gray-400 mt-1">{t.fftMode.period}: {detection.analysis.rowPeriod}px</div>
                   </div>
                   <div>
-                    <div className="text-xs text-gray-500 mb-2">Column Autocorrelation</div>
+                    <div className="text-xs text-gray-500 mb-2">{t.fftMode.colAutocorrelation}</div>
                     <div className="h-16 bg-gray-50 rounded flex items-end gap-px overflow-hidden">
                       {detection.analysis.colAutocorrelation.slice(0, 100).map((v, i) => {
                         const height = Math.max(0, v * 100);
@@ -381,24 +383,24 @@ export default function FFTModePage() {
                             key={i}
                             className={`flex-1 ${isPeak ? 'bg-red-500' : 'bg-cyan-500'}`}
                             style={{ height: `${height}%` }}
-                            title={isPeak ? `Period: ${i}px` : undefined}
+                            title={isPeak ? `${t.fftMode.period}: ${i}px` : undefined}
                           />
                         );
                       })}
                     </div>
-                    <div className="text-xs text-gray-400 mt-1">Period: {detection.analysis.colPeriod}px</div>
+                    <div className="text-xs text-gray-400 mt-1">{t.fftMode.period}: {detection.analysis.colPeriod}px</div>
                   </div>
                 </div>
                 {/* Harmonics info */}
                 {(detection.analysis.harmonics.row.length > 0 || detection.analysis.harmonics.col.length > 0) && (
                   <div className="mt-3 pt-3 border-t border-gray-100">
                     <div className="text-xs text-gray-500">
-                      <span className="font-medium">Detected Harmonics: </span>
+                      <span className="font-medium">{t.fftMode.detectedHarmonics}: </span>
                       {detection.analysis.harmonics.row.length > 0 && (
-                        <span className="mr-3">Row: {detection.analysis.harmonics.row.slice(0, 3).join(', ')}px</span>
+                        <span className="mr-3">{t.common.rows}: {detection.analysis.harmonics.row.slice(0, 3).join(', ')}px</span>
                       )}
                       {detection.analysis.harmonics.col.length > 0 && (
-                        <span>Col: {detection.analysis.harmonics.col.slice(0, 3).join(', ')}px</span>
+                        <span>{t.common.cols}: {detection.analysis.harmonics.col.slice(0, 3).join(', ')}px</span>
                       )}
                     </div>
                   </div>
@@ -409,9 +411,9 @@ export default function FFTModePage() {
             {/* Results */}
             {slices.length > 0 && (
               <Card
-                title={`Sliced Results (${slices.length})`}
+                title={`${t.result.title} (${slices.length})`}
                 extra={
-                  <span className="text-xs text-gray-400">Click image to preview</span>
+                  <span className="text-xs text-gray-400">{t.common.clickToPreview}</span>
                 }
               >
                 <AntImage.PreviewGroup
@@ -449,11 +451,11 @@ export default function FFTModePage() {
           {/* Right Panel - Config */}
           <div className="space-y-4">
             {/* FFT Parameters */}
-            <Card title="FFT Parameters">
+            <Card title={t.fftMode.fftParameters}>
               <div className="space-y-4">
                 <div>
                   <div className="flex justify-between mb-1">
-                    <span className="text-sm">Sensitivity</span>
+                    <span className="text-sm">{t.common.sensitivity}</span>
                     <span className="text-sm text-gray-500">{sensitivity}</span>
                   </div>
                   <Slider
@@ -467,7 +469,7 @@ export default function FFTModePage() {
 
                 <div>
                   <div className="flex justify-between mb-1">
-                    <span className="text-sm">Min Cell Size</span>
+                    <span className="text-sm">{t.fftMode.minCellSize}</span>
                   </div>
                   <InputNumber
                     min={8}
@@ -480,7 +482,7 @@ export default function FFTModePage() {
 
                 <div>
                   <div className="flex justify-between mb-1">
-                    <span className="text-sm">Max Cells</span>
+                    <span className="text-sm">{t.fftMode.maxCells}</span>
                   </div>
                   <InputNumber
                     min={2}
@@ -499,41 +501,41 @@ export default function FFTModePage() {
                   disabled={!imageUrl}
                   block
                 >
-                  {isDetecting ? 'Analyzing...' : 'Run FFT Detection'}
+                  {isDetecting ? t.fftMode.analyzing : t.fftMode.runFFTDetection}
                 </Button>
               </div>
             </Card>
 
             {/* Detection Results */}
             {detection && (
-              <Card title="Detection Results" size="small">
+              <Card title={t.fftMode.detectionResults} size="small">
                 <Row gutter={[16, 16]}>
                   <Col span={12}>
-                    <Statistic title="Rows" value={detection.grid.rows} />
+                    <Statistic title={t.common.rows} value={detection.grid.rows} />
                   </Col>
                   <Col span={12}>
-                    <Statistic title="Cols" value={detection.grid.cols} />
+                    <Statistic title={t.common.cols} value={detection.grid.cols} />
                   </Col>
                   <Col span={12}>
-                    <Statistic title="Cell Width" value={detection.grid.cellWidth} suffix="px" />
+                    <Statistic title={t.common.cellWidth} value={detection.grid.cellWidth} suffix="px" />
                   </Col>
                   <Col span={12}>
-                    <Statistic title="Cell Height" value={detection.grid.cellHeight} suffix="px" />
+                    <Statistic title={t.common.cellHeight} value={detection.grid.cellHeight} suffix="px" />
                   </Col>
                   <Col span={12}>
-                    <Statistic title="Gap X" value={detection.grid.gapX} suffix="px" valueStyle={{ color: detection.grid.gapX > 0 ? '#ef4444' : '#999' }} />
+                    <Statistic title={t.common.gapX} value={detection.grid.gapX} suffix="px" valueStyle={{ color: detection.grid.gapX > 0 ? '#ef4444' : '#999' }} />
                   </Col>
                   <Col span={12}>
-                    <Statistic title="Gap Y" value={detection.grid.gapY} suffix="px" valueStyle={{ color: detection.grid.gapY > 0 ? '#ef4444' : '#999' }} />
+                    <Statistic title={t.common.gapY} value={detection.grid.gapY} suffix="px" valueStyle={{ color: detection.grid.gapY > 0 ? '#ef4444' : '#999' }} />
                   </Col>
                   <Col span={12}>
-                    <Statistic title="Offset X" value={detection.grid.offsetX} suffix="px" />
+                    <Statistic title={t.common.offsetX} value={detection.grid.offsetX} suffix="px" />
                   </Col>
                   <Col span={12}>
-                    <Statistic title="Offset Y" value={detection.grid.offsetY} suffix="px" />
+                    <Statistic title={t.common.offsetY} value={detection.grid.offsetY} suffix="px" />
                   </Col>
                   <Col span={24}>
-                    <div className="text-sm text-gray-500">Confidence</div>
+                    <div className="text-sm text-gray-500">{t.common.confidence}</div>
                     <Progress
                       percent={Math.round(detection.grid.confidence * 100)}
                       status={detection.grid.confidence > 0.5 ? 'success' : 'normal'}
@@ -555,7 +557,7 @@ export default function FFTModePage() {
                     block
                     size="large"
                   >
-                    Slice Image
+                    {t.common.sliceImage}
                   </Button>
 
                   {slices.length > 0 && (
@@ -565,7 +567,7 @@ export default function FFTModePage() {
                       block
                       size="large"
                     >
-                      Download All (ZIP)
+                      {t.common.downloadAll}
                     </Button>
                   )}
                 </Space>
@@ -584,9 +586,7 @@ export default function FFTModePage() {
         {/* Algorithm Info */}
         <Card className="mt-6" size="small">
           <div className="text-sm text-gray-600">
-            <strong>FFT Algorithm:</strong> Transforms row/column projections to frequency domain.
-            Periodic grid patterns appear as peaks in the spectrum. The dominant frequency
-            corresponds to the grid period (cell size + gap).
+            {t.fftMode.algorithmInfo}
           </div>
         </Card>
       </div>
