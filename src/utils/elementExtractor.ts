@@ -31,7 +31,7 @@ export async function extractElements(
     minArea = 80,
     padding = 2,
     maxElements = 500,
-    mergeDistance = 8,
+    mergeDistance,
   } = options;
 
   const img = await loadImage(imageUrl);
@@ -45,6 +45,11 @@ export async function extractElements(
   ctx.drawImage(img, 0, 0);
 
   const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  const autoMergeDistance = Math.max(
+    2,
+    Math.round(Math.min(imageData.width, imageData.height) * 0.005)
+  );
+  const effectiveMergeDistance = mergeDistance ?? autoMergeDistance;
 
   const maskResult = buildContentMask(imageData, sensitivity);
   if (!maskResult.hasContent) {
@@ -67,7 +72,7 @@ export async function extractElements(
     minArea,
     padding,
     maxElements,
-    mergeDistance
+    effectiveMergeDistance
   );
 
   return {

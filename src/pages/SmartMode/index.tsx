@@ -64,6 +64,8 @@ export default function SmartModePage() {
   const [sensitivity, setSensitivity] = useState(0.1);
   const [elementBoxes, setElementBoxes] = useState<DetectedElement[]>([]);
   const [sliceMode, setSliceMode] = useState<'grid' | 'element' | null>(null);
+  const [mergeDistance, setMergeDistance] = useState(8);
+  const [useAutoMergeDistance, setUseAutoMergeDistance] = useState(true);
 
   // Manual adjustments
   const [manualAdjust, setManualAdjust] = useState<ManualAdjustState>(createManualAdjustState);
@@ -78,6 +80,8 @@ export default function SmartModePage() {
     setManualAdjust(createManualAdjustState());
     setElementBoxes([]);
     setSliceMode(null);
+    setMergeDistance(8);
+    setUseAutoMergeDistance(true);
   };
 
   const handleDetect = async () => {
@@ -171,7 +175,10 @@ export default function SmartModePage() {
 
     setIsExtractingElements(true);
     try {
-      const result = await extractElements(imageUrl, { sensitivity });
+      const result = await extractElements(imageUrl, {
+        sensitivity,
+        mergeDistance: useAutoMergeDistance ? undefined : mergeDistance,
+      });
       if (result.elements.length === 0) {
         setElementBoxes([]);
         setSlices([]);
@@ -539,6 +546,40 @@ export default function SmartModePage() {
               <Space direction="vertical" className="w-full">
                 <div className="text-xs text-gray-500">
                   Uses the same sensitivity to find isolated shapes without grid assumptions.
+                </div>
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-sm">Merge radius</span>
+                    <div className="flex items-center gap-2 text-xs text-gray-500">
+                      <span>Auto</span>
+                      <Switch
+                        size="small"
+                        checked={useAutoMergeDistance}
+                        onChange={setUseAutoMergeDistance}
+                      />
+                    </div>
+                  </div>
+                  <Slider
+                    min={0}
+                    max={40}
+                    step={1}
+                    value={mergeDistance}
+                    onChange={(v) => setMergeDistance(v)}
+                    disabled={useAutoMergeDistance}
+                  />
+                  <InputNumber
+                    min={0}
+                    max={60}
+                    value={mergeDistance}
+                    onChange={(v) => setMergeDistance(v ?? 0)}
+                    disabled={useAutoMergeDistance}
+                    size="small"
+                  />
+                  <div className="text-xs text-gray-400">
+                    {useAutoMergeDistance
+                      ? 'Auto scales with image size per element extraction'
+                      : `Manual merge distance: ${mergeDistance}px`}
+                  </div>
                 </div>
                 <Button
                   icon={<ScissorOutlined />}
