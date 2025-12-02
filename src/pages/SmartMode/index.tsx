@@ -53,6 +53,53 @@ const createManualAdjustState = (): ManualAdjustState => ({
   gapY: 0,
 });
 
+interface ImageDimensions {
+  width: number;
+  height: number;
+}
+
+const clampValue = (value: number, min: number, max: number) => Math.min(Math.max(value, min), max);
+
+const createSequentialBoundaries = (
+  count: number,
+  offset: number,
+  size: number,
+  gap: number
+): number[] => {
+  const safeCount = Math.max(1, count);
+  const boundaries: number[] = [offset];
+  let cursor = offset;
+  for (let i = 0; i < safeCount; i++) {
+    cursor += size;
+    boundaries.push(cursor);
+    if (i < safeCount - 1) {
+      cursor += gap;
+    }
+  }
+  return boundaries;
+};
+
+const clampBoundariesToRange = (
+  values: number[],
+  minValue: number,
+  maxValue: number
+): number[] => {
+  if (!values.length) return values;
+  const clamped = [...values];
+  clamped[0] = clampValue(clamped[0], minValue, maxValue);
+  for (let i = 1; i < clamped.length; i++) {
+    const minAllowed = Math.max(clamped[i - 1] + 1, minValue);
+    clamped[i] = clampValue(clamped[i], minAllowed, maxValue);
+  }
+  return clamped;
+};
+
+const describeBoundaryLabel = (axis: 'row' | 'col', index: number, total: number) => {
+  if (index === 0) return axis === 'row' ? 'Top boundary' : 'Left boundary';
+  if (index === total - 1) return axis === 'row' ? 'Bottom boundary' : 'Right boundary';
+  return axis === 'row' ? `Row ${index} line` : `Col ${index} line`;
+};
+
 export default function SmartModePage() {
   const [imageUrl, setImageUrl] = useState<string>('');
   const [isDetecting, setIsDetecting] = useState(false);
@@ -66,12 +113,118 @@ export default function SmartModePage() {
   const [sliceMode, setSliceMode] = useState<'grid' | 'element' | null>(null);
   const [mergeDistance, setMergeDistance] = useState(8);
   const [useAutoMergeDistance, setUseAutoMergeDistance] = useState(true);
+  const [imageSize, setImageSize] = useState<ImageDimensions | null>(null);
+  const [rowBoundaries, setRowBoundaries] = useState<number[]>([]);
+  const [colBoundaries, setColBoundaries] = useState<number[]>([]);
+  const [canvasScale, setCanvasScale] = useState(1);
+  const [canvasDisplaySize, setCanvasDisplaySize] = useState({ width: 0, height: 0 });
+  const [draggingLine, setDraggingLine] = useState<{
+    axis: 'row' | 'col';
+    index: number;
+    rect: DOMRect;
+  } | null>(null);
 
   // Manual adjustments
   const [manualAdjust, setManualAdjust] = useState<ManualAdjustState>(createManualAdjustState);
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+
+  const resetRowBoundaries = useCallback(
+    (rows: number, config: ManualAdjustState) => {
+      if (rows <= 0) {
+        setRowBoundaries([]);
+        return;
+      }
+      const defaults = createSequentialBoundaries(rows, config.offsetY, config.cellHeight, config.gapY);
+      const limit = imageSize?.height ?? Number.MAX_SAFE_INTEGER;
+      setRowBoundaries(clampBoundariesToRange(defaults, 0, limit));
+    },
+    [imageSize]
+  );
+
+  const resetColBoundaries = useCallback(
+    (cols: number, config: ManualAdjustState) => {
+      if (cols <= 0) {
+        setColBoundaries([]);
+        return;
+      }
+      const defaults = createSequentialBoundaries(cols, config.offsetX, config.cellWidth, config.gapX);
+      const limit = imageSize?.width ?? Number.MAX_SAFE_INTEGER;
+      setColBoundaries(clampBoundariesToRange(defaults, 0, limit));
+    },
+    [imageSize]
+  );
+
+  const getDefaultRowBoundaries = useCallback(() => {
+    if (manualAdjust.rows <= 0) return [manualAdjust.offsetY, manualAdjust.offsetY + manualAdjust.cellHeight];
+    return createSequentialBoundaries(
+      manualAdjust.rows,
+      manualAdjust.offsetY,
+      manualAdjust.cellHeight,
+      manualAdjust.gapY
+    );
+  }, [manualAdjust]);
+
+  const getDefaultColBoundaries = useCallback(() => {
+    if (manualAdjust.cols <= 0) return [manualAdjust.offsetX, manualAdjust.offsetX + manualAdjust.cellWidth];
+    return createSequentialBoundaries(
+      manualAdjust.cols,
+      manualAdjust.offsetX,
+      manualAdjust.cellWidth,
+      manualAdjust.gapX
+    );
+  }, [manualAdjust]);
+
+  const activeRowBoundaries =
+    rowBoundaries.length === manualAdjust.rows + 1 && manualAdjust.rows > 0 ? rowBoundaries : getDefaultRowBoundaries();
+  const activeColBoundaries =
+    colBoundaries.length === manualAdjust.cols + 1 && manualAdjust.cols > 0 ? colBoundaries : getDefaultColBoundaries();
+
+  const handleBoundaryChange = useCallback(
+    (axis: 'row' | 'col', index: number, nextValue?: number) => {
+      const boundaries = axis === 'row' ? [...activeRowBoundaries] : [...activeColBoundaries];
+      if (!boundaries.length) return;
+      const limit = axis === 'row' ? imageSize?.height ?? Number.MAX_SAFE_INTEGER : imageSize?.width ?? Number.MAX_SAFE_INTEGER;
+      const min = index === 0 ? 0 : boundaries[index - 1] + 1;
+      const max = index === boundaries.length - 1 ? limit : boundaries[index + 1] - 1;
+      if (max <= min) return;
+      const updatedValue = clampValue(nextValue ?? boundaries[index], min, max);
+      boundaries[index] = updatedValue;
+      if (axis === 'row') {
+        setRowBoundaries(boundaries);
+      } else {
+        setColBoundaries(boundaries);
+      }
+    },
+    [activeRowBoundaries, activeColBoundaries, imageSize]
+  );
+
+  useEffect(() => {
+    if (!draggingLine || !canvasRef.current) return;
+
+    const handleMove = (event: MouseEvent) => {
+      if (canvasScale <= 0) return;
+      const { rect, axis, index } = draggingLine;
+      const pos =
+        axis === 'row'
+          ? clampValue(event.clientY - rect.top, 0, rect.height)
+          : clampValue(event.clientX - rect.left, 0, rect.width);
+      const value = Math.round((pos > 0 ? pos : 0) / canvasScale);
+      handleBoundaryChange(axis, index, value);
+    };
+
+    const handleUp = () => {
+      setDraggingLine(null);
+    };
+
+    window.addEventListener('mousemove', handleMove);
+    window.addEventListener('mouseup', handleUp);
+    return () => {
+      window.removeEventListener('mousemove', handleMove);
+      window.removeEventListener('mouseup', handleUp);
+    };
+  }, [draggingLine, canvasScale, handleBoundaryChange]);
 
   const handleImageLoad = (_file: File, url: string, _width: number, _height: number) => {
     setImageUrl(url);
@@ -82,6 +235,11 @@ export default function SmartModePage() {
     setSliceMode(null);
     setMergeDistance(8);
     setUseAutoMergeDistance(true);
+    setImageSize({ width: _width, height: _height });
+    setRowBoundaries([]);
+    setColBoundaries([]);
+    setCanvasScale(1);
+    setCanvasDisplaySize({ width: 0, height: 0 });
   };
 
   const handleDetect = async () => {
@@ -91,7 +249,7 @@ export default function SmartModePage() {
     try {
       const result = await smartDetect(imageUrl);
       setDetection(result);
-      setManualAdjust({
+      const nextManual: ManualAdjustState = {
         offsetX: result.grid.offsetX,
         offsetY: result.grid.offsetY,
         cellWidth: result.grid.cellWidth,
@@ -100,7 +258,10 @@ export default function SmartModePage() {
         cols: result.grid.cols,
         gapX: result.grid.gapX,
         gapY: result.grid.gapY,
-      });
+      };
+      setManualAdjust(nextManual);
+      resetRowBoundaries(result.grid.rows, nextManual);
+      resetColBoundaries(result.grid.cols, nextManual);
       message.success(
         `Detected ${result.grid.rows}x${result.grid.cols} grid (${Math.round(result.grid.confidence * 100)}% confidence)`
       );
@@ -127,20 +288,20 @@ export default function SmartModePage() {
         if (!showEmpty && cell.isEmpty) continue;
 
         const canvas = document.createElement('canvas');
-        canvas.width = manualAdjust.cellWidth;
-        canvas.height = manualAdjust.cellHeight;
+        canvas.width = cell.width;
+        canvas.height = cell.height;
         const ctx = canvas.getContext('2d')!;
 
         ctx.drawImage(
           img,
           cell.x,
           cell.y,
-          manualAdjust.cellWidth,
-          manualAdjust.cellHeight,
+          cell.width,
+          cell.height,
           0,
           0,
-          manualAdjust.cellWidth,
-          manualAdjust.cellHeight
+          cell.width,
+          cell.height
         );
 
         const blob = await new Promise<Blob>((resolve) => {
@@ -153,8 +314,8 @@ export default function SmartModePage() {
           col: i % manualAdjust.cols,
           blob,
           dataUrl: canvas.toDataURL('image/png'),
-          width: manualAdjust.cellWidth,
-          height: manualAdjust.cellHeight,
+          width: cell.width,
+          height: cell.height,
         });
       }
 
@@ -250,6 +411,13 @@ export default function SmartModePage() {
     setManualAdjust(createManualAdjustState());
     setElementBoxes([]);
     setSliceMode(null);
+    setMergeDistance(8);
+    setUseAutoMergeDistance(true);
+    setImageSize(null);
+    setRowBoundaries([]);
+    setColBoundaries([]);
+    setCanvasScale(1);
+    setCanvasDisplaySize({ width: 0, height: 0 });
   };
 
   const loadImage = (url: string): Promise<HTMLImageElement> => {
@@ -263,19 +431,33 @@ export default function SmartModePage() {
 
   const getAdjustedCells = useCallback((): DetectedCell[] => {
     const cells: DetectedCell[] = [];
+    if (manualAdjust.rows <= 0 || manualAdjust.cols <= 0) return cells;
+    const rowBounds =
+      rowBoundaries.length === manualAdjust.rows + 1
+        ? rowBoundaries
+        : createSequentialBoundaries(manualAdjust.rows, manualAdjust.offsetY, manualAdjust.cellHeight, manualAdjust.gapY);
+    const colBounds =
+      colBoundaries.length === manualAdjust.cols + 1
+        ? colBoundaries
+        : createSequentialBoundaries(manualAdjust.cols, manualAdjust.offsetX, manualAdjust.cellWidth, manualAdjust.gapX);
+
     for (let row = 0; row < manualAdjust.rows; row++) {
       for (let col = 0; col < manualAdjust.cols; col++) {
+        const x = colBounds[col];
+        const y = rowBounds[row];
+        const width = Math.max(1, colBounds[col + 1] - colBounds[col]);
+        const height = Math.max(1, rowBounds[row + 1] - rowBounds[row]);
         cells.push({
-          x: manualAdjust.offsetX + col * (manualAdjust.cellWidth + manualAdjust.gapX),
-          y: manualAdjust.offsetY + row * (manualAdjust.cellHeight + manualAdjust.gapY),
-          width: manualAdjust.cellWidth,
-          height: manualAdjust.cellHeight,
+          x,
+          y,
+          width,
+          height,
           isEmpty: detection?.cells[row * manualAdjust.cols + col]?.isEmpty ?? false,
         });
       }
     }
     return cells;
-  }, [manualAdjust, detection]);
+  }, [manualAdjust, detection, rowBoundaries, colBoundaries]);
 
   // Draw preview
   useEffect(() => {
@@ -294,6 +476,8 @@ export default function SmartModePage() {
 
       canvas.width = img.width * scale;
       canvas.height = img.height * scale;
+      setCanvasScale(scale);
+      setCanvasDisplaySize({ width: canvas.width, height: canvas.height });
 
       ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
 
@@ -321,8 +505,8 @@ export default function SmartModePage() {
         cells.forEach((cell, idx) => {
           const x = cell.x * scale;
           const y = cell.y * scale;
-          const w = manualAdjust.cellWidth * scale;
-          const h = manualAdjust.cellHeight * scale;
+          const w = cell.width * scale;
+          const h = cell.height * scale;
 
           // Fill
           ctx.fillStyle = cell.isEmpty
@@ -420,10 +604,72 @@ export default function SmartModePage() {
                 }
               >
                 <div ref={containerRef} className="w-full flex flex-col items-center gap-4">
-                  <canvas
-                    ref={canvasRef}
-                    className="border border-gray-200 rounded-lg shadow-sm"
-                  />
+                  <div
+                    className="relative border border-gray-200 rounded-lg shadow-sm"
+                    style={{ width: canvasDisplaySize.width || '100%', height: canvasDisplaySize.height || 'auto' }}
+                  >
+                    <canvas
+                      ref={canvasRef}
+                      className="block w-full h-full rounded-lg"
+                      style={{ touchAction: 'none' }}
+                    />
+                    {manualAdjust.rows > 0 && manualAdjust.cols > 0 && (
+                      <div className="absolute inset-0" style={{ cursor: draggingLine ? 'grabbing' : 'default' }}>
+                        {activeRowBoundaries.map((value, idx) => {
+                          const top = value * canvasScale;
+                          return (
+                            <div
+                              key={`row-line-${idx}`}
+                              className="absolute left-0 right-0"
+                              style={{ top: top - 1 }}
+                            >
+                              <div
+                                className="border-t-2 border-blue-400/70"
+                                onMouseDown={(e) => {
+                                  e.preventDefault();
+                                  if (!canvasRef.current) return;
+                                  const rect = canvasRef.current.getBoundingClientRect();
+                                  setDraggingLine({ axis: 'row', index: idx, rect });
+                                }}
+                                style={{ cursor: 'ns-resize' }}
+                              >
+                                <span
+                                  className="absolute left-1/2 -top-2 w-3 h-3 bg-blue-500 rounded-full"
+                                  style={{ transform: 'translate(-50%, -50%)' }}
+                                />
+                              </div>
+                            </div>
+                          );
+                        })}
+                        {activeColBoundaries.map((value, idx) => {
+                          const left = value * canvasScale;
+                          return (
+                            <div
+                              key={`col-line-${idx}`}
+                              className="absolute top-0 bottom-0"
+                              style={{ left: left - 1 }}
+                            >
+                              <div
+                                className="border-l-2 border-blue-400/70 h-full"
+                                onMouseDown={(e) => {
+                                  e.preventDefault();
+                                  if (!canvasRef.current) return;
+                                  const rect = canvasRef.current.getBoundingClientRect();
+                                  setDraggingLine({ axis: 'col', index: idx, rect });
+                                }}
+                                style={{ cursor: 'ew-resize' }}
+                              >
+                                <span
+                                  className="absolute top-1/2 -left-1.5 w-3 h-3 bg-blue-500 rounded-full"
+                                  style={{ transform: 'translate(-50%, -50%)' }}
+                                />
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
                   <div className="text-xs text-gray-500 flex items-center gap-4">
                     <span className="flex items-center gap-1">
                       <span className="w-3 h-3 bg-blue-500/20 border-2 border-blue-500 inline-block rounded"></span>
@@ -665,7 +911,14 @@ export default function SmartModePage() {
                         size="small"
                         min={1}
                         value={manualAdjust.rows}
-                        onChange={(v) => setManualAdjust((p) => ({ ...p, rows: v || 1 }))}
+                        onChange={(v) =>
+                          setManualAdjust((prev) => {
+                            const nextRows = Math.max(1, v || 1);
+                            const next = { ...prev, rows: nextRows };
+                            resetRowBoundaries(nextRows, next);
+                            return next;
+                          })
+                        }
                         className="w-full"
                       />
                     </div>
@@ -675,7 +928,14 @@ export default function SmartModePage() {
                         size="small"
                         min={1}
                         value={manualAdjust.cols}
-                        onChange={(v) => setManualAdjust((p) => ({ ...p, cols: v || 1 }))}
+                        onChange={(v) =>
+                          setManualAdjust((prev) => {
+                            const nextCols = Math.max(1, v || 1);
+                            const next = { ...prev, cols: nextCols };
+                            resetColBoundaries(nextCols, next);
+                            return next;
+                          })
+                        }
                         className="w-full"
                       />
                     </div>
@@ -746,6 +1006,56 @@ export default function SmartModePage() {
                       />
                     </div>
                   </div>
+                  {manualAdjust.rows > 0 && activeRowBoundaries.length === manualAdjust.rows + 1 && (
+                    <div className="space-y-2">
+                      <Divider className="!mt-4 !mb-2">
+                        Horizontal lines
+                      </Divider>
+                      {activeRowBoundaries.map((value, idx) => (
+                        <div key={`row-boundary-${idx}`} className="flex items-center gap-2">
+                          <label className="text-xs text-gray-500 w-28">
+                            {describeBoundaryLabel('row', idx, activeRowBoundaries.length)}
+                          </label>
+                          <InputNumber
+                            size="small"
+                            value={value}
+                            min={0}
+                            max={imageSize?.height ?? Number.MAX_SAFE_INTEGER}
+                            onChange={(v) => handleBoundaryChange('row', idx, v ?? value)}
+                            className="flex-1"
+                          />
+                        </div>
+                      ))}
+                      <Button size="small" onClick={() => resetRowBoundaries(manualAdjust.rows, manualAdjust)}>
+                        Reset horizontal lines
+                      </Button>
+                    </div>
+                  )}
+                  {manualAdjust.cols > 0 && activeColBoundaries.length === manualAdjust.cols + 1 && (
+                    <div className="space-y-2">
+                      <Divider className="!mt-4 !mb-2">
+                        Vertical lines
+                      </Divider>
+                      {activeColBoundaries.map((value, idx) => (
+                        <div key={`col-boundary-${idx}`} className="flex items-center gap-2">
+                          <label className="text-xs text-gray-500 w-28">
+                            {describeBoundaryLabel('col', idx, activeColBoundaries.length)}
+                          </label>
+                          <InputNumber
+                            size="small"
+                            value={value}
+                            min={0}
+                            max={imageSize?.width ?? Number.MAX_SAFE_INTEGER}
+                            onChange={(v) => handleBoundaryChange('col', idx, v ?? value)}
+                            className="flex-1"
+                          />
+                        </div>
+                      ))}
+                      <Button size="small" onClick={() => resetColBoundaries(manualAdjust.cols, manualAdjust)}>
+                        Reset vertical lines
+                      </Button>
+                    </div>
+                  )}
                 </div>
               </Card>
             )}
