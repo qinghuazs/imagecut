@@ -187,7 +187,26 @@ export default function PSOModePage() {
 
       // Draw grid overlay if detection exists
       if (detection) {
-        const { rows, cols, offsetX, offsetY, cellWidth, cellHeight } = detection.grid;
+        const { rows, cols, offsetX, offsetY, cellWidth, cellHeight, gapX, gapY } = detection.grid;
+
+        // Draw gap areas first (if any)
+        if (gapX > 0 || gapY > 0) {
+          ctx.fillStyle = 'rgba(239, 68, 68, 0.15)'; // Light red for gaps
+
+          // Draw horizontal gap lines
+          for (let row = 1; row < rows; row++) {
+            const gapStartY = (offsetY + row * (cellHeight + gapY) - gapY) * scale;
+            const gapHeight = gapY * scale;
+            ctx.fillRect(offsetX * scale, gapStartY, (cols * (cellWidth + gapX) - gapX) * scale, gapHeight);
+          }
+
+          // Draw vertical gap lines
+          for (let col = 1; col < cols; col++) {
+            const gapStartX = (offsetX + col * (cellWidth + gapX) - gapX) * scale;
+            const gapWidth = gapX * scale;
+            ctx.fillRect(gapStartX, offsetY * scale, gapWidth, (rows * (cellHeight + gapY) - gapY) * scale);
+          }
+        }
 
         // Draw cells
         ctx.strokeStyle = 'rgba(34, 197, 94, 0.8)';
@@ -196,8 +215,9 @@ export default function PSOModePage() {
 
         for (let row = 0; row < rows; row++) {
           for (let col = 0; col < cols; col++) {
-            const x = (offsetX + col * cellWidth) * scale;
-            const y = (offsetY + row * cellHeight) * scale;
+            // Account for gaps between cells
+            const x = (offsetX + col * (cellWidth + gapX)) * scale;
+            const y = (offsetY + row * (cellHeight + gapY)) * scale;
             const w = cellWidth * scale;
             const h = cellHeight * scale;
 
@@ -208,12 +228,33 @@ export default function PSOModePage() {
 
             ctx.strokeRect(x, y, w, h);
 
-            // Draw cell number
-            ctx.fillStyle = 'rgba(34, 197, 94, 0.9)';
-            ctx.font = '12px sans-serif';
-            ctx.textAlign = 'center';
-            ctx.textBaseline = 'middle';
-            ctx.fillText(String(row * cols + col + 1), x + w / 2, y + h / 2);
+            // Draw cell number (only if cells are large enough)
+            if (w > 30 && h > 20) {
+              ctx.fillStyle = 'rgba(34, 197, 94, 0.9)';
+              ctx.font = `${Math.min(12, Math.floor(Math.min(w, h) / 3))}px sans-serif`;
+              ctx.textAlign = 'center';
+              ctx.textBaseline = 'middle';
+              ctx.fillText(String(row * cols + col + 1), x + w / 2, y + h / 2);
+            }
+          }
+        }
+
+        // Draw offset indicator
+        if (offsetX > 0 || offsetY > 0) {
+          ctx.strokeStyle = 'rgba(251, 146, 60, 0.8)';
+          ctx.lineWidth = 1;
+          ctx.setLineDash([4, 2]);
+          if (offsetX > 0) {
+            ctx.beginPath();
+            ctx.moveTo(offsetX * scale, 0);
+            ctx.lineTo(offsetX * scale, canvas.height);
+            ctx.stroke();
+          }
+          if (offsetY > 0) {
+            ctx.beginPath();
+            ctx.moveTo(0, offsetY * scale);
+            ctx.lineTo(canvas.width, offsetY * scale);
+            ctx.stroke();
           }
         }
       }
@@ -422,16 +463,29 @@ export default function PSOModePage() {
                     <Statistic title="Cell Height" value={detection.grid.cellHeight} suffix="px" />
                   </Col>
                   <Col span={12}>
+                    <Statistic title="Gap X" value={detection.grid.gapX} suffix="px" valueStyle={{ color: detection.grid.gapX > 0 ? '#ef4444' : '#999' }} />
+                  </Col>
+                  <Col span={12}>
+                    <Statistic title="Gap Y" value={detection.grid.gapY} suffix="px" valueStyle={{ color: detection.grid.gapY > 0 ? '#ef4444' : '#999' }} />
+                  </Col>
+                  <Col span={12}>
                     <Statistic title="Offset X" value={detection.grid.offsetX} suffix="px" />
                   </Col>
                   <Col span={12}>
                     <Statistic title="Offset Y" value={detection.grid.offsetY} suffix="px" />
                   </Col>
-                  <Col span={24}>
+                  <Col span={12}>
                     <Statistic
-                      title="Final Fitness"
+                      title="Fitness"
                       value={detection.grid.fitness.toFixed(2)}
                       valueStyle={{ color: '#22c55e' }}
+                    />
+                  </Col>
+                  <Col span={12}>
+                    <Statistic
+                      title="Iterations"
+                      value={detection.optimization.iterations}
+                      valueStyle={{ color: '#3b82f6' }}
                     />
                   </Col>
                 </Row>
