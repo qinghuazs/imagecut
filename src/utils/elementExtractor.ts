@@ -19,6 +19,7 @@ export interface ElementExtractionOptions {
   minArea?: number;
   padding?: number;
   maxElements?: number;
+  mergeDistance?: number;
 }
 
 export async function extractElements(
@@ -30,6 +31,7 @@ export async function extractElements(
     minArea = 80,
     padding = 2,
     maxElements = 500,
+    mergeDistance = 8,
   } = options;
 
   const img = await loadImage(imageUrl);
@@ -64,7 +66,8 @@ export async function extractElements(
     maskResult.bounds,
     minArea,
     padding,
-    maxElements
+    maxElements,
+    mergeDistance
   );
 
   return {
@@ -161,7 +164,8 @@ function detectComponents(
   bounds: { left: number; top: number; right: number; bottom: number },
   minArea: number,
   padding: number,
-  maxElements: number
+  maxElements: number,
+  mergeDistance: number
 ): DetectedElement[] {
   const visited = new Uint8Array(mask.length);
   const elements: DetectedElement[] = [];
@@ -265,16 +269,72 @@ function detectComponents(
     }
   }
 
-  elements.sort((a, b) => {
+  const limitedElements = elements.length > maxElements ? elements.slice(0, maxElements) : elements;
+  const mergedElements = mergeElements(limitedElements, mergeDistance);
+
+  mergedElements.sort((a, b) => {
     if (a.y === b.y) {
       return a.x - b.x;
     }
     return a.y - b.y;
   });
 
-  if (elements.length > maxElements) {
-    return elements.slice(0, maxElements);
+  return mergedElements;
+}
+
+function mergeElements(elements: DetectedElement[], mergeDistance: number): DetectedElement[] {
+  const merged: DetectedElement[] = [];
+
+  const pad = Math.max(0, mergeDistance);
+  const expand = (value: number) => Math.max(0, value - pad);
+  const expandRight = (x: number, width: number) => x + width - 1 + pad;
+  const expandBottom = (y: number, height: number) => y + height - 1 + pad;
+
+  const overlaps = (a: DetectedElement, b: DetectedElement): boolean => {
+    const aLeft = expand(a.x);
+    const aTop = expand(a.y);
+    const aRight = expandRight(a.x, a.width);
+    const aBottom = expandBottom(a.y, a.height);
+
+    const bLeft = expand(b.x);
+    const bTop = expand(b.y);
+    const bRight = expandRight(b.x, b.width);
+    const bBottom = expandBottom(b.y, b.height);
+
+    return !(
+      aRight < bLeft ||
+      aLeft > bRight ||
+      aBottom < bTop ||
+      aTop > bBottom
+    );
+  };
+
+  for (const element of elements) {
+    let target: DetectedElement | null = null;
+    for (const existing of merged) {
+      if (overlaps(existing, element)) {
+        target = existing;
+        break;
+      }
+    }
+
+    if (!target) {
+      merged.push({ ...element });
+      continue;
+    }
+
+    const nextLeft = Math.min(target.x, element.x);
+    const nextTop = Math.min(target.y, element.y);
+    const nextRight = Math.max(target.x + target.width - 1, element.x + element.width - 1);
+    const nextBottom = Math.max(target.y + target.height - 1, element.y + element.height - 1);
+
+    target.x = nextLeft;
+    target.y = nextTop;
+    target.width = nextRight - nextLeft + 1;
+    target.height = nextBottom - nextTop + 1;
+    target.area += element.area;
+    target.confidence = Math.min(1, target.area / (target.width * target.height));
   }
 
-  return elements;
+  return merged;
 }
