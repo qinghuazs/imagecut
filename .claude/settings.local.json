@@ -16,7 +16,12 @@
       "mcp__serena__activate_project",
       "Bash(npm run lint:check:*)",
       "Bash(git config:*)",
-      "Bash(git push:*)"
+      "Bash(git push:*)",
+      "mcp__open-websearch__fetchGithubReadme",
+      "mcp__open-websearch__search",
+      "WebSearch",
+      "mcp__mcp-feedback-elicitation__interactive_feedback",
+      "Bash(claude mcp:*)"
     ],
     "deny": [],
     "ask": []
