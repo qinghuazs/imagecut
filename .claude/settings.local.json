@@ -21,7 +21,8 @@
       "mcp__open-websearch__search",
       "WebSearch",
       "mcp__mcp-feedback-elicitation__interactive_feedback",
-      "Bash(claude mcp:*)"
+      "Bash(claude mcp:*)",
+      "Bash(mv:*)"
     ],
     "deny": [],
     "ask": []
